@@ -7,16 +7,28 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-// Serverless DB Connection Caching
+// Serverless DB Connection Caching & Seeding
 let isConnected = false;
+let isSeeded = false;
+
 async function connectDB() {
     if (isConnected && mongoose.connection.readyState === 1) return;
     const MONGODB_URI = process.env.MONGODB_URI;
     if (!MONGODB_URI) {
-        throw new Error('MONGODB_URI environment variable is missing.');
+        throw new Error('MONGODB_URI environment variable is missing in Vercel settings.');
     }
-    await mongoose.connect(MONGODB_URI);
+    await mongoose.connect(MONGODB_URI, {
+        serverSelectionTimeoutMS: 5000
+    });
     isConnected = true;
+    if (!isSeeded) {
+        try {
+            await seed();
+            isSeeded = true;
+        } catch (sErr) {
+            console.error('Seeding warning:', sErr);
+        }
+    }
 }
 
 // Schemas & Models
@@ -56,11 +68,10 @@ async function seed() {
 app.use(async (req, res, next) => {
     try {
         await connectDB();
-        await seed();
         next();
     } catch (err) {
-        console.error('DB error:', err);
-        res.status(500).json({ error: err.message });
+        console.error('DB Connection error:', err);
+        res.status(500).json({ error: 'DB Connection Error: ' + err.message });
     }
 });
 
