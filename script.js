@@ -1,4 +1,6 @@
-const API_URL = 'http://localhost:3000';
+const API_URL = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+    ? 'http://localhost:3000'
+    : '/api';
 
 // Default catalog fallback in case backend server is not running
 const DEFAULT_ITEMS = [
@@ -163,7 +165,7 @@ function closeModal() {
 
 async function fetchItems() {
     try {
-        const res = await fetch(`${API_URL}/items`, { signal: AbortSignal.timeout(3000) });
+        const res = await fetch(`${API_URL}/items`, { signal: AbortSignal.timeout(4000) });
         if (res.ok) {
             items = await res.json();
             isServerConnected = true;
@@ -596,7 +598,7 @@ async function exportToCSV() {
 
     csvContent += `,,Total Revenue:,${grandTotal}\n`;
 
-    const encodedUri = encodeURI(csvContent);
+    const encodedUri = encodeURI(encodeURIComponent(csvContent));
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
     link.setAttribute("download", `${month.replace(/\s+/g, '_')}_Bill.csv`);
