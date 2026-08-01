@@ -1,9 +1,10 @@
 {
-  "name": "bill_maker_web",
+  "name": "billify",
   "version": "1.0.0",
-  "description": "",
+  "description": "Smart Daily Billing & Revenue Management Web Application",
   "main": "script.js",
   "scripts": {
+    "start": "node server.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],
