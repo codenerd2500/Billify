@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bill Maker Pro - Smart Monthly Billing System</title>
+    <meta name="description" content="Manage daily quantity records, monthly summaries, and generate bills with ease.">
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+    <div class="app-background">
+        <div class="glow-orb orb-1"></div>
+        <div class="glow-orb orb-2"></div>
+    </div>
+
+    <div class="container">
+        <!-- Top Navigation Header -->
+        <header class="app-header">
+            <div class="brand">
+                <div class="brand-icon">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                        <polyline points="14 2 14 8 20 8"></polyline>
+                        <line x1="16" y1="13" x2="8" y2="13"></line>
+                        <line x1="16" y1="17" x2="8" y2="17"></line>
+                        <polyline points="10 9 9 9 8 9"></polyline>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="app-title">Bill Maker <span class="badge-pro">PRO</span></h1>
+                    <p class="app-subtitle">Smart Daily Billing & Revenue Management</p>
+                </div>
+            </div>
+            <div class="server-status" id="server-status" title="Server Connection Status">
+                <span class="status-dot"></span>
+                <span class="status-text" id="status-text">Checking server...</span>
+            </div>
+        </header>
+
+        <!-- KPI Metrics Dashboard -->
+        <section class="metrics-grid">
+            <div class="metric-card grand-total-card">
+                <div class="metric-icon total-icon">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <line x1="12" y1="1" x2="12" y2="23"></line>
+                        <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path>
+                    </svg>
+                </div>
+                <div class="metric-info">
+                    <span class="metric-label">Grand Total Revenue</span>
+                    <span class="metric-value currency-font" id="grand-total">₹0.00</span>
+                </div>
+            </div>
+
+            <div class="metric-card progress-card">
+                <div class="metric-icon progress-icon">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                        <line x1="16" y1="2" x2="16" y2="6"></line>
+                        <line x1="8" y1="2" x2="8" y2="6"></line>
+                        <line x1="3" y1="10" x2="21" y2="10"></line>
+                    </svg>
+                </div>
+                <div class="metric-info">
+                    <div class="progress-header">
+                        <span class="metric-label">Billing Progress</span>
+                        <span class="progress-percentage" id="progress-percent">0%</span>
+                    </div>
+                    <div class="progress-bar-container">
+                        <div class="progress-bar-fill" id="progress-bar-fill" style="width: 0%;"></div>
+                    </div>
+                    <span class="progress-status-text" id="progress-status-text">Setup required</span>
+                </div>
+            </div>
+
+            <div class="metric-card items-card">
+                <div class="metric-icon items-icon">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
+                        <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
+                        <line x1="12" y1="22.08" x2="12" y2="12"></line>
+                    </svg>
+                </div>
+                <div class="metric-info">
+                    <span class="metric-label">Total Catalog Items</span>
+                    <span class="metric-value" id="total-items-count">0 Items</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- Main Controls Panel -->
+        <section class="controls-wrapper">
+            <!-- Setup Panel -->
+            <div class="panel setup-panel" id="setup-panel">
+                <div class="panel-header">
+                    <h2><span class="step-num">1</span> Start Billing Month</h2>
+                    <p>Configure session parameters to record daily breakdown</p>
+                </div>
+                <form id="setup-form" class="setup-form" onsubmit="return false;">
+                    <div class="input-group">
+                        <label for="billing-month">Billing Month & Year</label>
+                        <div class="input-with-icon">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                                <line x1="16" y1="2" x2="16" y2="6"></line>
+                                <line x1="8" y1="2" x2="8" y2="6"></line>
+                                <line x1="3" y1="10" x2="21" y2="10"></line>
+                            </svg>
+                            <input type="text" id="billing-month" placeholder="e.g. August 2026">
+                        </div>
+                    </div>
+                    <div class="input-group">
+                        <label for="total-days">Days in Month</label>
+                        <div class="input-with-icon">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <circle cx="12" cy="12" r="10"></circle>
+                                <polyline points="12 6 12 12 16 14"></polyline>
+                            </svg>
+                            <input type="number" id="total-days" min="1" max="31" value="30">
+                        </div>
+                    </div>
+                    <div class="quick-presets">
+                        <span class="preset-label">Presets:</span>
+                        <button type="button" class="preset-btn" data-days="28">28</button>
+                        <button type="button" class="preset-btn" data-days="30">30</button>
+                        <button type="button" class="preset-btn active" data-days="31">31</button>
+                    </div>
+                    <button type="button" id="start-btn" class="btn btn-primary glow-btn">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                        </svg>
+                        Start Billing Session
+                    </button>
+                </form>
+            </div>
+
+            <!-- Active Day Navigation Panel -->
+            <div class="panel day-panel hidden" id="day-panel">
+                <div class="day-active-info">
+                    <div class="day-badge" id="current-day-badge">Day 1</div>
+                    <div class="day-details">
+                        <h3 id="current-day-title">Day 1 of 30</h3>
+                        <p class="day-subtitle" id="active-month-subtitle">Session: --</p>
+                    </div>
+                </div>
+                <div class="day-actions">
+                    <button id="prev-day-btn" class="btn btn-secondary hidden" title="Go to previous day">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <polyline points="15 18 9 12 15 6"></polyline>
+                        </svg>
+                        Previous Day
+                    </button>
+                    <button id="next-day-btn" class="btn btn-primary">
+                        Next Day
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <polyline points="9 18 15 12 9 6"></polyline>
+                        </svg>
+                    </button>
+                    <button id="finish-btn" class="btn btn-success hidden">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+                            <polyline points="22 4 12 14.01 9 11.01"></polyline>
+                        </svg>
+                        Finish Month
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- Table Toolbar & Filters -->
+        <div class="table-toolbar">
+            <div class="search-box">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="search-icon">
+                    <circle cx="11" cy="11" r="8"></circle>
+                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                </svg>
+                <input type="text" id="search-item-input" placeholder="Search catalog items...">
+            </div>
+
+            <div class="action-buttons">
+                <button id="open-add-modal-btn" class="btn btn-secondary">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="12" y1="5" x2="12" y2="19"></line>
+                        <line x1="5" y1="12" x2="19" y2="12"></line>
+                    </svg>
+                    Add Item
+                </button>
+                <button id="export-btn" class="btn btn-outline hidden">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                        <polyline points="7 10 12 15 17 10"></polyline>
+                        <line x1="12" y1="15" x2="12" y2="3"></line>
+                    </svg>
+                    Export CSV
+                </button>
+                <button id="print-btn" class="btn btn-outline hidden">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <polyline points="6 9 6 2 18 2 18 9"></polyline>
+                        <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+                        <rect x="6" y="14" width="12" height="8"></rect>
+                    </svg>
+                    Print Bill
+                </button>
+            </div>
+        </div>
+
+        <!-- Billing Table Card -->
+        <section class="billing-table-wrapper">
+            <table id="billing-table">
+                <thead>
+                    <tr>
+                        <th class="col-item">Item Name</th>
+                        <th class="col-rate">Rate</th>
+                        <th class="col-today daily-col">
+                            <span class="col-badge">Active Input</span>
+                            Today's Qty
+                        </th>
+                        <th class="col-total">Total Qty</th>
+                        <th class="col-subtotal text-right">Subtotal</th>
+                        <th class="col-actions text-center">Action</th>
+                    </tr>
+                </thead>
+                <tbody id="billing-body">
+                    <!-- Dynamic JS rows -->
+                </tbody>
+            </table>
+            <div id="empty-state" class="empty-state hidden">
+                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                    <circle cx="11" cy="11" r="8"></circle>
+                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                </svg>
+                <p>No items found matching your search query.</p>
+            </div>
+        </section>
+    </div>
+
+    <!-- Printable Invoice Container (Invisible on screen, styled for @media print) -->
+    <div id="printable-invoice" class="printable-invoice">
+        <div class="print-header">
+            <h2>BILL MAKER INVOICE</h2>
+            <p id="print-month-title">Billing Statement</p>
+        </div>
+        <table class="print-table">
+            <thead>
+                <tr>
+                    <th>#</th>
+                    <th>Item Description</th>
+                    <th>Rate (₹)</th>
+                    <th>Total Qty</th>
+                    <th>Subtotal (₹)</th>
+                </tr>
+            </thead>
+            <tbody id="print-body"></tbody>
+        </table>
+        <div class="print-summary">
+            <p><strong>Grand Total: <span id="print-grand-total">₹0.00</span></strong></p>
+        </div>
+    </div>
+
+    <!-- New Item Modal -->
+    <div id="add-item-modal" class="modal hidden">
+        <div class="modal-backdrop"></div>
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Add New Item to Catalog</h3>
+                <button id="modal-close-btn" class="close-btn" aria-label="Close modal">&times;</button>
+            </div>
+            <form id="add-item-form" onsubmit="return false;">
+                <div class="input-group">
+                    <label for="new-item-name">Item Name</label>
+                    <input type="text" id="new-item-name" placeholder="e.g. Ironed Shirt" required>
+                </div>
+                <div class="input-group">
+                    <label for="new-item-price">Rate / Unit Price (₹)</label>
+                    <input type="number" id="new-item-price" step="0.5" min="0" placeholder="e.g. 15.00" required>
+                </div>
+                <div class="modal-actions">
+                    <button type="button" id="cancel-item-btn" class="btn btn-secondary">Cancel</button>
+                    <button type="button" id="save-item-btn" class="btn btn-primary">Save Item</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+
+</html>
