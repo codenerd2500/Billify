@@ -4,14 +4,16 @@ const cors = require('cors');
 const bodyParser = require('body-parser');
 
 const app = express();
-const PORT = 3000;
+const PORT = process.env.PORT || 3000;
 
 // Middleware
 app.use(cors());
 app.use(bodyParser.json());
 
-// MongoDB Connection
-mongoose.connect('mongodb://127.0.0.1:27017/bill_maker_db')
+// MongoDB Connection (uses process.env.MONGODB_URI if provided, or fallback to local DB)
+const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/bill_maker_db';
+
+mongoose.connect(MONGODB_URI)
     .then(async () => {
         console.log('Connected to MongoDB');
         await seed();
@@ -67,7 +69,6 @@ async function seed() {
 
 // --- Routes ---
 
-// 1. Get all items
 app.get('/items', async (req, res) => {
     try {
         const items = await Item.find({});
@@ -77,7 +78,15 @@ app.get('/items', async (req, res) => {
     }
 });
 
-// 2. Add new item
+app.get('/api/items', async (req, res) => {
+    try {
+        const items = await Item.find({});
+        res.json(items);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
 app.post('/items', async (req, res) => {
     try {
         const { name, price } = req.body;
@@ -89,7 +98,17 @@ app.post('/items', async (req, res) => {
     }
 });
 
-// 3. Delete item
+app.post('/api/items', async (req, res) => {
+    try {
+        const { name, price } = req.body;
+        const newItem = new Item({ name, price });
+        await newItem.save();
+        res.json(newItem);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
 app.delete('/items/:id', async (req, res) => {
     try {
         const { id } = req.params;
@@ -100,7 +119,16 @@ app.delete('/items/:id', async (req, res) => {
     }
 });
 
-// 4. Get daily record
+app.delete('/api/items/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        await Item.findByIdAndDelete(id);
+        res.json({ message: 'Item deleted successfully', id });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
 app.get('/record/:monthId/:day', async (req, res) => {
     try {
         const { monthId, day } = req.params;
@@ -111,7 +139,16 @@ app.get('/record/:monthId/:day', async (req, res) => {
     }
 });
 
-// 5. Save daily record
+app.get('/api/record/:monthId/:day', async (req, res) => {
+    try {
+        const { monthId, day } = req.params;
+        const record = await DailyRecord.findOne({ monthId, day: Number(day) });
+        res.json(record ? record.quantities : []);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
 app.post('/record', async (req, res) => {
     try {
         const { monthId, day, quantities } = req.body;
@@ -131,8 +168,45 @@ app.post('/record', async (req, res) => {
     }
 });
 
-// 6. Get Monthly Summary (Aggregation)
+app.post('/api/record', async (req, res) => {
+    try {
+        const { monthId, day, quantities } = req.body;
+        const dayNum = Number(day);
+
+        let record = await DailyRecord.findOne({ monthId, day: dayNum });
+        if (record) {
+            record.quantities = quantities;
+            await record.save();
+        } else {
+            record = new DailyRecord({ monthId, day: dayNum, quantities });
+            await record.save();
+        }
+        res.json({ message: 'Saved successfully', record });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
 app.get('/summary/:monthId', async (req, res) => {
+    try {
+        const { monthId } = req.params;
+        const summary = await DailyRecord.aggregate([
+            { $match: { monthId: monthId } },
+            { $unwind: "$quantities" },
+            {
+                $group: {
+                    _id: "$quantities.itemId",
+                    totalQty: { $sum: "$quantities.qty" }
+                }
+            }
+        ]);
+        res.json(summary);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.get('/api/summary/:monthId', async (req, res) => {
     try {
         const { monthId } = req.params;
         const summary = await DailyRecord.aggregate([
