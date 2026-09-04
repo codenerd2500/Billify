@@ -32,7 +32,11 @@ async function connectDB() {
 }
 
 // Schemas & Models
-const itemSchema = new mongoose.Schema({ name: String, price: Number });
+const itemSchema = new mongoose.Schema({ 
+    name: String, 
+    price: Number,
+    order: { type: Number, default: 999 }
+});
 const dailyRecordSchema = new mongoose.Schema({
     monthId: String,
     day: Number,
@@ -43,18 +47,18 @@ const Item = mongoose.models.Item || mongoose.model('Item', itemSchema);
 const DailyRecord = mongoose.models.DailyRecord || mongoose.model('DailyRecord', dailyRecordSchema);
 
 const seedItems = [
-    { name: "Manager coat", price: 75.0 },
-    { name: "Manager pant", price: 10.0 },
-    { name: "Manager shirt", price: 10.0 },
-    { name: "Blackpant", price: 10.0 },
-    { name: "Chef coat", price: 10.0 },
-    { name: "Chef apron", price: 4.0 },
-    { name: "Wrapping sheet", price: 4.0 },
-    { name: "Ut shirt", price: 6.0 },
-    { name: "Jeans pant", price: 10.0 },
-    { name: "t-shirt", price: 6.0 },
-    { name: "Blue shirt", price: 10.0 },
-    { name: "Chef pant", price: 10.0 }
+    { name: "Manager coat", price: 75.0, order: 1 },
+    { name: "Manager pant", price: 10.0, order: 2 },
+    { name: "Manager shirt", price: 10.0, order: 3 },
+    { name: "Blackpant", price: 10.0, order: 4 },
+    { name: "Chef coat", price: 10.0, order: 5 },
+    { name: "Chef apron", price: 4.0, order: 6 },
+    { name: "Wrapping sheet", price: 4.0, order: 7 },
+    { name: "Ut shirt", price: 6.0, order: 8 },
+    { name: "Jeans pant", price: 10.0, order: 9 },
+    { name: "t-shirt", price: 6.0, order: 10 },
+    { name: "Blue shirt", price: 10.0, order: 11 },
+    { name: "Chef pant", price: 10.0, order: 12 }
 ];
 
 async function seed() {
@@ -78,7 +82,7 @@ app.use(async (req, res, next) => {
 // Routes
 app.get('/api/items', async (req, res) => {
     try {
-        const items = await Item.find({});
+        const items = await Item.find({}).sort({ order: 1 });
         res.json(items);
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -88,7 +92,11 @@ app.get('/api/items', async (req, res) => {
 app.post('/api/items', async (req, res) => {
     try {
         const { name, price } = req.body;
-        const newItem = new Item({ name, price });
+        // Get the highest order number and add 1 (new items go to the end)
+        const lastItem = await Item.findOne().sort({ order: -1 });
+        const nextOrder = lastItem ? lastItem.order + 1 : 999;
+        
+        const newItem = new Item({ name, price, order: nextOrder });
         await newItem.save();
         res.json(newItem);
     } catch (err) {
