@@ -4,18 +4,18 @@ const API_URL = (window.location.hostname === 'localhost' || window.location.hos
 
 // Default catalog fallback in case backend server is not running
 const DEFAULT_ITEMS = [
-    { _id: 'item_1', name: 'Manager Coat', price: 75.0 },
-    { _id: 'item_2', name: 'Manager Pant', price: 10.0 },
-    { _id: 'item_3', name: 'Manager Shirt', price: 10.0 },
-    { _id: 'item_4', name: 'Black Pant', price: 10.0 },
-    { _id: 'item_5', name: 'Chef Coat', price: 10.0 },
-    { _id: 'item_6', name: 'Chef Apron', price: 4.0 },
-    { _id: 'item_7', name: 'Wrapping Sheet', price: 4.0 },
-    { _id: 'item_8', name: 'UT Shirt', price: 6.0 },
-    { _id: 'item_9', name: 'Jeans Pant', price: 10.0 },
-    { _id: 'item_10', name: 'T-Shirt', price: 6.0 },
-    { _id: 'item_11', name: 'Blue Shirt', price: 10.0 },
-    { _id: 'item_12', name: 'Chef Pant', price: 10.0 }
+    { _id: 'item_1', name: 'Manager coat', price: 75.0 },
+    { _id: 'item_2', name: 'Manager pant', price: 10.0 },
+    { _id: 'item_3', name: 'Manager shirt', price: 10.0 },
+    { _id: 'item_4', name: 'Blackpant', price: 10.0 },
+    { _id: 'item_5', name: 'Chef coat', price: 10.0 },
+    { _id: 'item_6', name: 'Chef apron', price: 4.0 },
+    { _id: 'item_7', name: 'Wrapping sheet', price: 4.0 },
+    { _id: 'item_8', name: 'Ut shirt', price: 6.0 },
+    { _id: 'item_9', name: 'Jeans pant', price: 10.0 },
+    { _id: 'item_10', name: 't-shirt', price: 6.0 },
+    { _id: 'item_11', name: 'Blue shirt', price: 10.0 },
+    { _id: 'item_12', name: 'Chef pant', price: 10.0 }
 ];
 
 // App State
