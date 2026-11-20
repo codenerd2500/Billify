@@ -7,9 +7,8 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-// Serverless DB Connection Caching & Seeding
+// Serverless DB Connection Caching
 let isConnected = false;
-let isSeeded = false;
 
 async function connectDB() {
     if (isConnected && mongoose.connection.readyState === 1) return;
@@ -21,14 +20,6 @@ async function connectDB() {
         serverSelectionTimeoutMS: 5000
     });
     isConnected = true;
-    if (!isSeeded) {
-        try {
-            await seed();
-            isSeeded = true;
-        } catch (sErr) {
-            console.error('Seeding warning:', sErr);
-        }
-    }
 }
 
 // Schemas & Models
@@ -41,28 +32,6 @@ const dailyRecordSchema = new mongoose.Schema({
 
 const Item = mongoose.models.Item || mongoose.model('Item', itemSchema);
 const DailyRecord = mongoose.models.DailyRecord || mongoose.model('DailyRecord', dailyRecordSchema);
-
-const seedItems = [
-    { name: "Manager coat", price: 75.0 },
-    { name: "Manager pant", price: 10.0 },
-    { name: "Manager shirt", price: 10.0 },
-    { name: "Blackpant", price: 10.0 },
-    { name: "Chef coat", price: 10.0 },
-    { name: "Chef apron", price: 4.0 },
-    { name: "Wrapping sheet", price: 4.0 },
-    { name: "Ut shirt", price: 6.0 },
-    { name: "Jeans pant", price: 10.0 },
-    { name: "t-shirt", price: 6.0 },
-    { name: "Blue shirt", price: 10.0 },
-    { name: "Chef pant", price: 10.0 }
-];
-
-async function seed() {
-    const count = await Item.countDocuments();
-    if (count === 0) {
-        await Item.insertMany(seedItems);
-    }
-}
 
 // DB Middleware for Serverless execution
 app.use(async (req, res, next) => {

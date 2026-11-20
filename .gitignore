@@ -1,2 +1,5 @@
 node_modules/
 package-lock.json
+local-data/
+catalog.local.json
+billify-local-data*.json

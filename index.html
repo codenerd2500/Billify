@@ -43,6 +43,13 @@
             </div>
         </header>
 
+        <nav class="main-nav" aria-label="Main navigation">
+            <button type="button" class="nav-link active" data-view="dashboard-view">Dashboard</button>
+            <button type="button" class="nav-link" data-view="templates-view">Templates</button>
+            <span class="nav-note">Manual billing lives in Templates</span>
+        </nav>
+
+        <main id="dashboard-view" class="app-view">
         <!-- KPI Metrics Dashboard -->
         <section class="metrics-grid">
             <div class="metric-card grand-total-card">
@@ -91,6 +98,19 @@
                     <span class="metric-label">Total Catalog Items</span>
                     <span class="metric-value" id="total-items-count">0 Items</span>
                 </div>
+            </div>
+        </section>
+
+        <section class="dashboard-actions" aria-label="Billing options">
+            <button type="button" class="dashboard-action-card" id="dashboard-templates-btn">
+                <span class="dashboard-action-icon">▤</span>
+                <span><strong>Templates</strong><small>Create a manual bill or reuse a saved template</small></span>
+                <span class="dashboard-action-arrow">→</span>
+            </button>
+            <div class="dashboard-action-card unavailable-action" aria-disabled="true" title="PDF billing is not available yet">
+                <span class="dashboard-action-icon pdf-icon">PDF</span>
+                <span><strong>Bill from PDF</strong><small>PDF billing is not available yet</small></span>
+                <span class="coming-soon">Coming soon</span>
             </div>
         </section>
 
@@ -238,6 +258,72 @@
                 <p>No items found matching your search query.</p>
             </div>
         </section>
+        </main>
+
+        <main id="templates-view" class="app-view hidden">
+            <section class="templates-heading">
+                <div>
+                    <p class="eyebrow">REUSABLE MANUAL BILLING</p>
+                    <h2>Templates</h2>
+                    <p>Create a bill with item quantities and piece rates, then save it to reuse anytime.</p>
+                </div>
+                <button type="button" id="create-template-btn" class="btn btn-primary">+ Create template</button>
+            </section>
+
+            <section id="template-library" class="template-library">
+                <div class="section-title-row">
+                    <div><h3>Saved templates</h3><p>Open a saved template to review or update its quantities.</p></div>
+                    <span id="template-count" class="template-count">0 templates</span>
+                </div>
+                <div class="local-data-actions">
+                    <span>Templates and catalog stay on this device.</span>
+                    <div><button type="button" class="btn btn-outline" id="export-local-data-btn">Export local data</button><button type="button" class="btn btn-outline" id="import-local-data-btn">Import local data</button><input type="file" id="import-local-data-input" accept="application/json,.json" class="hidden"></div>
+                </div>
+                <div id="template-list" class="template-grid"></div>
+                <div id="template-empty" class="template-empty">
+                    <div class="empty-template-icon">＋</div>
+                    <h3>No templates yet</h3>
+                    <p>Create your first template by adding item quantities and prices per piece.</p>
+                    <button type="button" class="btn btn-secondary" id="empty-create-template-btn">Create your first template</button>
+                </div>
+            </section>
+
+            <section id="template-editor" class="panel template-editor hidden">
+                <div class="section-title-row editor-title-row">
+                    <div><p class="eyebrow">MANUAL BILL</p><h3 id="template-editor-title">Create a template</h3><p>Add items and prices, then enter quantities for each day in the billing period.</p></div>
+                    <button type="button" id="cancel-template-btn" class="btn btn-outline">Back to templates</button>
+                </div>
+                <div class="template-name-row">
+                    <label for="template-name">Template name</label>
+                    <input type="text" id="template-name" placeholder="e.g. Weekly laundry order" maxlength="60">
+                    <button type="button" id="template-add-item-btn" class="btn btn-secondary">+ Add item</button>
+                </div>
+                <div class="template-period-config">
+                    <div class="input-group"><label for="billing-month-count">Number of months</label><input type="number" id="billing-month-count" min="1" max="36" value="1"></div>
+                    <div class="input-group"><label for="billing-start-month">Starting month</label><select id="billing-start-month"></select></div>
+                    <div class="input-group"><label for="billing-start-year">Year</label><input type="number" id="billing-start-year" min="1900" max="9999"></div>
+                    <button type="button" id="generate-billing-days-btn" class="btn btn-secondary">Generate days</button>
+                </div>
+                <div id="billing-day-navigation" class="billing-day-navigation hidden">
+                    <div><span class="eyebrow">DAILY ENTRIES</span><p id="billing-period-summary">Set a billing period to generate daily entries.</p></div>
+                    <div class="day-selectors"><label for="billing-entry-month">Month</label><select id="billing-entry-month"></select><label for="billing-entry-day">Day</label><select id="billing-entry-day"></select></div>
+                    <strong id="billing-entry-date"></strong>
+                </div>
+                <div class="billing-table-wrapper template-table-wrap">
+                    <table class="template-table">
+                        <thead><tr><th>Item name</th><th>Price per piece</th><th>Quantity for this day</th><th class="text-right">Subtotal</th><th></th></tr></thead>
+                        <tbody id="template-items-body"></tbody>
+                    </table>
+                    <div id="template-items-empty" class="empty-state hidden">This template is empty. Add an item to start building your bill.</div>
+                </div>
+                <div class="template-total-row"><span id="template-item-summary">0 items</span><div><span>Total</span><strong id="template-total">₹0.00</strong></div></div>
+                <div class="template-actions">
+                    <button type="button" id="save-template-btn" class="btn btn-primary">Save template</button>
+                    <button type="button" id="template-print-btn" class="btn btn-outline">Print bill</button>
+                    <button type="button" id="template-export-btn" class="btn btn-outline">Export CSV</button>
+                </div>
+            </section>
+        </main>
     </div>
 
     <!-- Printable Invoice Container (Invisible on screen, styled for @media print) -->
@@ -263,26 +349,26 @@
         </div>
     </div>
 
-    <!-- New Item Modal -->
+    <!-- Add Item to Manual Bill Modal -->
     <div id="add-item-modal" class="modal hidden">
         <div class="modal-backdrop"></div>
         <div class="modal-content">
             <div class="modal-header">
-                <h3>Add New Item to Catalog</h3>
+                <h3>Add Item to Template</h3>
                 <button id="modal-close-btn" class="close-btn" aria-label="Close modal">&times;</button>
             </div>
             <form id="add-item-form" onsubmit="return false;">
                 <div class="input-group">
-                    <label for="new-item-name">Item Name</label>
+                    <label for="new-item-name">Item name</label>
                     <input type="text" id="new-item-name" placeholder="e.g. Ironed Shirt" required>
                 </div>
                 <div class="input-group">
-                    <label for="new-item-price">Rate / Unit Price (₹)</label>
+                    <label for="new-item-price">Price per piece (₹)</label>
                     <input type="number" id="new-item-price" step="0.5" min="0" placeholder="e.g. 15.00" required>
                 </div>
                 <div class="modal-actions">
                     <button type="button" id="cancel-item-btn" class="btn btn-secondary">Cancel</button>
-                    <button type="button" id="save-item-btn" class="btn btn-primary">Save Item</button>
+                    <button type="button" id="save-item-btn" class="btn btn-primary">Add to bill</button>
                 </div>
             </form>
         </div>
