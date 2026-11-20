@@ -7,9 +7,8 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-// Serverless DB Connection Caching & Seeding
+// Serverless DB Connection Caching
 let isConnected = false;
-let isSeeded = false;
 
 async function connectDB() {
     if (isConnected && mongoose.connection.readyState === 1) return;
@@ -21,19 +20,11 @@ async function connectDB() {
         serverSelectionTimeoutMS: 5000
     });
     isConnected = true;
-    if (!isSeeded) {
-        try {
-            await seed();
-            isSeeded = true;
-        } catch (sErr) {
-            console.error('Seeding warning:', sErr);
-        }
-    }
 }
 
 // Schemas & Models
-const itemSchema = new mongoose.Schema({ 
-    name: String, 
+const itemSchema = new mongoose.Schema({
+    name: String,
     price: Number,
     order: { type: Number, default: 999 }
 });
@@ -45,28 +36,6 @@ const dailyRecordSchema = new mongoose.Schema({
 
 const Item = mongoose.models.Item || mongoose.model('Item', itemSchema);
 const DailyRecord = mongoose.models.DailyRecord || mongoose.model('DailyRecord', dailyRecordSchema);
-
-const seedItems = [
-    { name: "Manager coat", price: 75.0, order: 1 },
-    { name: "Manager pant", price: 10.0, order: 2 },
-    { name: "Manager shirt", price: 10.0, order: 3 },
-    { name: "Blackpant", price: 10.0, order: 4 },
-    { name: "Chef coat", price: 10.0, order: 5 },
-    { name: "Chef apron", price: 4.0, order: 6 },
-    { name: "Wrapping sheet", price: 4.0, order: 7 },
-    { name: "Ut shirt", price: 6.0, order: 8 },
-    { name: "Jeans pant", price: 10.0, order: 9 },
-    { name: "t-shirt", price: 6.0, order: 10 },
-    { name: "Blue shirt", price: 10.0, order: 11 },
-    { name: "Chef pant", price: 10.0, order: 12 }
-];
-
-async function seed() {
-    const count = await Item.countDocuments();
-    if (count === 0) {
-        await Item.insertMany(seedItems);
-    }
-}
 
 // DB Middleware for Serverless execution
 app.use(async (req, res, next) => {
@@ -95,7 +64,7 @@ app.post('/api/items', async (req, res) => {
         // Get the highest order number and add 1 (new items go to the end)
         const lastItem = await Item.findOne().sort({ order: -1 });
         const nextOrder = lastItem ? lastItem.order + 1 : 999;
-        
+
         const newItem = new Item({ name, price, order: nextOrder });
         await newItem.save();
         res.json(newItem);

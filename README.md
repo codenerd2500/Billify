@@ -12,7 +12,7 @@
 - ⚡ **Zero-Drift Real-Time Calculations**: Precise mathematical formula isolates historical quantities from active inputs, updating row subtotals and Grand Revenue instantly without double-counting.
 - ➕ **Quantity Steppers & Controls**: Direct `-` and `+` touch/mouse steppers alongside manual numeric input per catalog item.
 - 🔍 **Instant Catalog Search**: Live instant filter to search and manage items dynamically.
-- 📴 **Resilient Offline / Demo Mode**: Automatic fallback to LocalStorage if backend database or server is disconnected—the app never crashes.
+- 📴 **Local Templates & Catalog**: Catalog items, templates, and day-by-day quantities are saved in this browser's local storage. Export/import a JSON backup to move them between local browsers or devices. No catalog seed is committed to the repository.
 - 🖨️ **Print Invoice & CSV Export**: Export complete formatted `.csv` reports or trigger a clean black-and-white physical/PDF billing invoice (`@media print`).
 - ⚡ **Vercel Serverless Ready**: Native `api/index.js` Express serverless integration for zero-config one-click Vercel deployments.
 
@@ -52,7 +52,7 @@
    ```bash
    npm start
    ```
-   *(Server starts on `http://localhost:3000` and automatically seeds initial catalog items if empty).*
+   *(Server starts on `http://localhost:3000`. New installs start with no catalog seed.)*
 
 4. **Launch the web application:**
    Open `index.html` in your favorite web browser, or serve it via Live Server.

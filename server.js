@@ -14,9 +14,8 @@ app.use(bodyParser.json());
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/bill_maker_db';
 
 mongoose.connect(MONGODB_URI)
-    .then(async () => {
+    .then(() => {
         console.log('Connected to MongoDB');
-        await seed();
     })
     .catch(err => console.error('MongoDB connection error:', err));
 
@@ -38,34 +37,6 @@ const dailyRecordSchema = new mongoose.Schema({
 
 const Item = mongoose.model('Item', itemSchema);
 const DailyRecord = mongoose.model('DailyRecord', dailyRecordSchema);
-
-// Seed Data
-const seedItems = [
-    { name: "Manager coat", price: 75.0 },
-    { name: "Manager pant", price: 10.0 },
-    { name: "Manager shirt", price: 10.0 },
-    { name: "Blackpant", price: 10.0 },
-    { name: "Chef coat", price: 10.0 },
-    { name: "Chef apron", price: 4.0 },
-    { name: "Wrapping sheet", price: 4.0 },
-    { name: "Ut shirt", price: 6.0 },
-    { name: "Jeans pant", price: 10.0 },
-    { name: "t-shirt", price: 6.0 },
-    { name: "Blue shirt", price: 10.0 },
-    { name: "Chef pant", price: 10.0 }
-];
-
-async function seed() {
-    try {
-        const count = await Item.countDocuments();
-        if (count === 0) {
-            await Item.insertMany(seedItems);
-            console.log('Database seeded with initial items');
-        }
-    } catch (err) {
-        console.error('Error seeding database:', err);
-    }
-}
 
 // --- Routes ---
 
