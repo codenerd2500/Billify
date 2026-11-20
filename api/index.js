@@ -23,7 +23,11 @@ async function connectDB() {
 }
 
 // Schemas & Models
-const itemSchema = new mongoose.Schema({ name: String, price: Number });
+const itemSchema = new mongoose.Schema({
+    name: String,
+    price: Number,
+    order: { type: Number, default: 999 }
+});
 const dailyRecordSchema = new mongoose.Schema({
     monthId: String,
     day: Number,
@@ -47,7 +51,7 @@ app.use(async (req, res, next) => {
 // Routes
 app.get('/api/items', async (req, res) => {
     try {
-        const items = await Item.find({});
+        const items = await Item.find({}).sort({ order: 1 });
         res.json(items);
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -57,7 +61,11 @@ app.get('/api/items', async (req, res) => {
 app.post('/api/items', async (req, res) => {
     try {
         const { name, price } = req.body;
-        const newItem = new Item({ name, price });
+        // Get the highest order number and add 1 (new items go to the end)
+        const lastItem = await Item.findOne().sort({ order: -1 });
+        const nextOrder = lastItem ? lastItem.order + 1 : 999;
+
+        const newItem = new Item({ name, price, order: nextOrder });
         await newItem.save();
         res.json(newItem);
     } catch (err) {

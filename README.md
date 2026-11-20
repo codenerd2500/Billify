@@ -57,16 +57,6 @@
 4. **Launch the web application:**
    Open `index.html` in your favorite web browser, or serve it via Live Server.
 
----
-
-## 🌐 Deploying to Vercel
-
-1. Push your repository to GitHub (`codenerd2500/Billify`).
-2. Import the project in **[Vercel](https://vercel.com/)**.
-3. Under **Settings $\rightarrow$ Environment Variables**, add your MongoDB Atlas connection string:
-   - **Key**: `MONGODB_URI`
-   - **Value**: `mongodb+srv://<username>:<password>@cluster.mongodb.net/billify_db?authSource=admin&retryWrites=true&w=majority`
-4. Click **Deploy**. Vercel will automatically host both the frontend and the serverless database API!
 
 ---
 
