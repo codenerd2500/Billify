@@ -1,18 +1,18 @@
 # 🧾 Billify PRO - Smart Monthly Billing & OCR Receipt Scanner
 
-> A glassmorphic web application for daily quantity tracking, reusable manual bill templates, and AI-powered OCR receipt/bill scanning.
+> A clean dark-ledger web application for reusable manual bill templates, daily quantity tracking, and AI-powered OCR receipt/bill scanning.
 
-![Billify PRO Interface](https://img.shields.io/badge/UI/UX-Glassmorphism_Dark-6366f1) ![Backend](https://img.shields.io/badge/Backend-Node.js_Express_5-10b981) ![Database](https://img.shields.io/badge/Database-MongoDB_Mongoose-06b6d4) ![OCR](https://img.shields.io/badge/OCR-Gemini_+_Tesseract_Fallback-8b5cf6) ![Deployment](https://img.shields.io/badge/Deployment-Vercel_Serverless-black)
+![Billify PRO Interface](https://img.shields.io/badge/UI/UX-Dark_Ledger-2563eb) ![Backend](https://img.shields.io/badge/Backend-Node.js_Express_5-10b981) ![Database](https://img.shields.io/badge/Database-MongoDB_Mongoose-06b6d4) ![OCR](https://img.shields.io/badge/OCR-Gemini_+_Tesseract_Fallback-8b5cf6) ![Deployment](https://img.shields.io/badge/Deployment-Vercel_Serverless-black)
 
 ---
 
 ## ✨ Features
 
-- 🎨 **Modern Glassmorphic UI/UX**: Built with `Plus Jakarta Sans` & `JetBrains Mono`, ambient glow lighting, and translucent glass surfaces.
+- 🎨 **Clean Dark Ledger UI**: Built with `Plus Jakarta Sans`, `JetBrains Mono` (`tabular-nums`), crisp hairline borders, and a live Dashboard showing confirmed scanned totals, saved templates, catalog count, and recent activity.
 - 📷 **OCR Bill Scanning (Printed, Handwritten & PDF)**:
   - Take a photo (mobile camera or desktop webcam) or upload images/PDFs up to **10 MB** (automatically compressed/rendered in the browser before upload).
   - Extracts vendor, date, line items, tax/GST, and totals via **Google Gemini API** (`gemini-3.5-flash-lite`), with **automatic local Tesseract.js fallback** if Gemini is unavailable (plus `mock` and `ocrspace` stub in `lib/ocr/`).
-  - **Editable Review Screen**: Flags handwritten bills, low-confidence fields, and math/total mismatches; fuzzy-matches items against your local catalog (`billify_catalog`) with one-click **+ Add to my items**.
+  - **Unified Daily & Multi-Month Review Editor**: Works just like Manual Templates—supports multi-month/daily entry navigation, flags handwritten bills and math mismatches, and fuzzy-matches items against `billify_catalog` with one-click **+ Save to catalog**.
   - **Scanned Bills View**: Save scans as **Draft** or **Confirmed** bills in `localStorage` (`billify_scanned_bills`), reopen/edit drafts, and print or export CSV.
 - ⚡ **Zero-Drift Monthly Billing**: Step through days of the month with `-`/`+` steppers and live subtotal/revenue updates.
 - 📴 **Offline-First Storage & JSON Backup**: Catalog, templates, daily records, and scanned bills are saved locally in the browser with backward-compatible JSON export/import.

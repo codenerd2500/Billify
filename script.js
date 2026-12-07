@@ -30,6 +30,8 @@ let selectedBillingDay = 1;
 let scannedBills = loadScannedBills();
 let pendingScanImages = [];
 let activeReviewBill = null;
+let scanSelectedMonth = 0;
+let scanSelectedDay = 1;
 let webcamStream = null;
 
 // DOM Elements
@@ -694,9 +696,18 @@ async function importLocalData(event) {
 
 function populateMonthOptions() {
     const names = Array.from({ length: 12 }, (_, index) => new Date(2024, index, 1).toLocaleString('en-US', { month: 'long' }));
-    billingStartMonthInput.innerHTML = names.map((name, index) => `<option value="${index + 1}">${name}</option>`).join('');
+    const optionsHtml = names.map((name, index) => `<option value="${index + 1}">${name}</option>`).join('');
+    billingStartMonthInput.innerHTML = optionsHtml;
     billingStartMonthInput.value = String(new Date().getMonth() + 1);
     billingStartYearInput.value = String(new Date().getFullYear());
+
+    const scanStartMonth = document.getElementById('scan-start-month');
+    const scanStartYear = document.getElementById('scan-start-year');
+    if (scanStartMonth && scanStartYear) {
+        scanStartMonth.innerHTML = optionsHtml;
+        scanStartMonth.value = String(new Date().getMonth() + 1);
+        scanStartYear.value = String(new Date().getFullYear());
+    }
 }
 
 function getBillingMonths(period = editorPeriod) {
@@ -1165,11 +1176,20 @@ function setupScanListeners() {
     document.getElementById('scan-submit-btn').addEventListener('click', submitScan);
 
     document.getElementById('review-add-row-btn').addEventListener('click', addReviewRow);
+    document.getElementById('scan-generate-days-btn').addEventListener('click', generateScanDays);
+    document.getElementById('scan-entry-month').addEventListener('change', changeScanMonth);
+    document.getElementById('scan-entry-day').addEventListener('change', changeScanDay);
     document.getElementById('review-items-body').addEventListener('input', handleReviewTableInput);
     document.getElementById('review-items-body').addEventListener('change', handleReviewTableChange);
     document.getElementById('review-items-body').addEventListener('click', handleReviewTableClick);
     document.getElementById('review-tax').addEventListener('input', recalcReviewTotalsFromSummary);
     document.getElementById('review-subtotal').addEventListener('input', recalcReviewTotalsFromSummary);
+    document.getElementById('review-print-btn').addEventListener('click', () => {
+        if (activeReviewBill) printScannedBill(buildSavedScannedBillSnapshot(activeReviewBill.status || 'draft'));
+    });
+    document.getElementById('review-export-btn').addEventListener('click', () => {
+        if (activeReviewBill) exportScannedBillCSV(buildSavedScannedBillSnapshot(activeReviewBill.status || 'draft'));
+    });
     document.getElementById('review-save-draft-btn').addEventListener('click', () => saveReviewedBill('draft'));
     document.getElementById('review-confirm-btn').addEventListener('click', () => saveReviewedBill('confirmed'));
 
@@ -1539,14 +1559,27 @@ async function submitScan() {
 
 function buildDraftFromOcr(ocrData) {
     const matcher = window.BillifyMatcher;
+    const billDate = ocrData.date || new Date().toISOString().slice(0, 10);
+    const [yStr, mStr, dStr] = billDate.split('-');
+    const startYear = Number(yStr) || new Date().getFullYear();
+    const startMonth = Number(mStr) || (new Date().getMonth() + 1);
+    const startDay = Number(dStr) || 1;
+    const period = { monthCount: 1, startMonth, startYear };
+    const dateKey = `${startYear}-${String(startMonth).padStart(2, '0')}-${String(startDay).padStart(2, '0')}`;
+    const dayQuantities = {};
+
     const mappedItems = (Array.isArray(ocrData.items) ? ocrData.items : []).map((item, idx) => {
         const match = matcher ? matcher.matchCatalogItem(item.name, items) : { matchedItem: null, score: 0, status: 'new' };
+        const rowId = `row_${Date.now()}_${idx}`;
+        const qty = item.qty !== null && item.qty !== undefined ? Number(item.qty) : 1;
+        const unitPrice = item.unitPrice !== null && item.unitPrice !== undefined ? Number(item.unitPrice) : 0;
+        dayQuantities[rowId] = qty;
         return {
-            rowId: `row_${Date.now()}_${idx}`,
+            rowId,
             name: String(item.name || ''),
-            qty: item.qty !== null && item.qty !== undefined ? Number(item.qty) : 1,
-            unitPrice: item.unitPrice !== null && item.unitPrice !== undefined ? Number(item.unitPrice) : 0,
-            lineTotal: item.lineTotal !== null && item.lineTotal !== undefined ? Number(item.lineTotal) : ((Number(item.qty) || 0) * (Number(item.unitPrice) || 0)),
+            qty,
+            unitPrice,
+            lineTotal: item.lineTotal !== null && item.lineTotal !== undefined ? Number(item.lineTotal) : (qty * unitPrice),
             confidence: typeof item.confidence === 'number' ? item.confidence : 0.5,
             matchedItemId: match.matchedItem ? String(match.matchedItem._id) : null,
             matchedName: match.matchedItem ? match.matchedItem.name : null,
@@ -1558,8 +1591,10 @@ function buildDraftFromOcr(ocrData) {
         id: `scan_${Date.now()}`,
         status: 'draft',
         vendor: ocrData.vendor || '',
-        date: ocrData.date || new Date().toISOString().slice(0, 10),
+        date: billDate,
         currency: 'INR',
+        period,
+        entries: { [dateKey]: dayQuantities },
         items: mappedItems,
         subtotal: ocrData.subtotal !== null && ocrData.subtotal !== undefined ? Number(ocrData.subtotal) : null,
         tax: ocrData.tax !== null && ocrData.tax !== undefined ? Number(ocrData.tax) : 0,
@@ -1571,8 +1606,89 @@ function buildDraftFromOcr(ocrData) {
     };
 }
 
+function ensureScannedBillPeriod(bill) {
+    if (!bill.entries || typeof bill.entries !== 'object') bill.entries = {};
+    if (!bill.period) {
+        const refDate = bill.date || new Date().toISOString().slice(0, 10);
+        const [yStr, mStr, dStr] = refDate.split('-');
+        const startYear = Number(yStr) || new Date().getFullYear();
+        const startMonth = Number(mStr) || (new Date().getMonth() + 1);
+        const startDay = Number(dStr) || 1;
+        bill.period = { monthCount: 1, startMonth, startYear };
+        const dateKey = `${startYear}-${String(startMonth).padStart(2, '0')}-${String(startDay).padStart(2, '0')}`;
+        if (!Object.keys(bill.entries).length) {
+            bill.entries[dateKey] = Object.fromEntries((bill.items || []).map(it => [String(it.rowId), Number(it.qty) || 0]));
+        }
+    }
+    (bill.items || []).forEach((it, idx) => {
+        if (!it.rowId) it.rowId = `row_${Date.now()}_${idx}`;
+    });
+}
+
+function getSelectedScanMonth() {
+    if (!activeReviewBill || !activeReviewBill.period) return null;
+    return getBillingMonths(activeReviewBill.period)[scanSelectedMonth];
+}
+
+function getActiveScanDateKey() {
+    const month = getSelectedScanMonth();
+    if (!month) return null;
+    return `${month.year}-${String(month.month).padStart(2, '0')}-${String(scanSelectedDay).padStart(2, '0')}`;
+}
+
+function renderScanDateSelectors() {
+    if (!activeReviewBill || !activeReviewBill.period) return;
+    const months = getBillingMonths(activeReviewBill.period);
+    const monthSel = document.getElementById('scan-entry-month');
+    const daySel = document.getElementById('scan-entry-day');
+    scanSelectedMonth = Math.min(scanSelectedMonth, Math.max(0, months.length - 1));
+    monthSel.innerHTML = months.map((m, idx) => `<option value="${idx}">${m.name} ${m.year}</option>`).join('');
+    monthSel.value = String(scanSelectedMonth);
+
+    const month = getSelectedScanMonth();
+    if (!month) return;
+    daySel.innerHTML = Array.from({ length: month.days }, (_, idx) => `<option value="${idx + 1}">Day ${idx + 1}</option>`).join('');
+    scanSelectedDay = Math.min(Math.max(1, scanSelectedDay), month.days);
+    daySel.value = String(scanSelectedDay);
+
+    document.getElementById('scan-period-summary').textContent = `${months.length} ${months.length === 1 ? 'month' : 'months'} · ${months.reduce((s, v) => s + v.days, 0)} daily entry days`;
+    document.getElementById('scan-entry-date').textContent = `${month.name} ${scanSelectedDay}, ${month.year}`;
+}
+
+function generateScanDays() {
+    if (!activeReviewBill) return;
+    const monthCount = Math.floor(Number(document.getElementById('scan-month-count').value));
+    const startMonth = Number(document.getElementById('scan-start-month').value);
+    const startYear = Math.floor(Number(document.getElementById('scan-start-year').value));
+    if (!Number.isInteger(monthCount) || monthCount < 1 || monthCount > 36 || !Number.isInteger(startYear) || startYear < 1900 || startYear > 9999) {
+        alert('Enter a valid month count (1–36) and year.');
+        return;
+    }
+    activeReviewBill.period = { monthCount, startMonth, startYear };
+    scanSelectedMonth = 0;
+    scanSelectedDay = 1;
+    renderScanDateSelectors();
+    renderReviewItems();
+    recalcReviewTotalsFromItems();
+}
+
+function changeScanMonth() {
+    scanSelectedMonth = Number(document.getElementById('scan-entry-month').value);
+    scanSelectedDay = 1;
+    renderScanDateSelectors();
+    renderReviewItems();
+}
+
+function changeScanDay() {
+    scanSelectedDay = Number(document.getElementById('scan-entry-day').value);
+    renderScanDateSelectors();
+    renderReviewItems();
+}
+
 function showReviewStep() {
     if (!activeReviewBill) return;
+    ensureScannedBillPeriod(activeReviewBill);
+
     document.getElementById('scan-modal-title').textContent = activeReviewBill.status === 'confirmed'
         ? 'Edit Scanned Bill'
         : 'Review Scanned Bill (Draft)';
@@ -1592,11 +1708,22 @@ function showReviewStep() {
     document.getElementById('review-vendor').value = activeReviewBill.vendor || '';
     document.getElementById('review-date').value = activeReviewBill.date || '';
 
-    const computedSub = activeReviewBill.items.reduce((s, it) => s + (Number(it.lineTotal) || 0), 0);
-    document.getElementById('review-subtotal').value = (activeReviewBill.subtotal !== null ? activeReviewBill.subtotal : computedSub).toFixed(2);
+    document.getElementById('scan-month-count').value = String(activeReviewBill.period.monthCount);
+    document.getElementById('scan-start-month').value = String(activeReviewBill.period.startMonth);
+    document.getElementById('scan-start-year').value = String(activeReviewBill.period.startYear);
+
+    // Jump to the bill's date inside the period if present
+    const [, , dStr] = String(activeReviewBill.date || '').split('-');
+    scanSelectedMonth = 0;
+    scanSelectedDay = Number(dStr) || 1;
+    renderScanDateSelectors();
+
+    const periodSub = computeScanPeriodSubtotal();
+    const initialSub = activeReviewBill.subtotal !== null ? activeReviewBill.subtotal : periodSub;
+    document.getElementById('review-subtotal').value = initialSub.toFixed(2);
     document.getElementById('review-tax').value = (Number(activeReviewBill.tax) || 0).toFixed(2);
-    const computedTotal = (activeReviewBill.subtotal !== null ? activeReviewBill.subtotal : computedSub) + (Number(activeReviewBill.tax) || 0);
-    document.getElementById('review-total').value = (activeReviewBill.total !== null ? activeReviewBill.total : computedTotal).toFixed(2);
+    const initialTotal = activeReviewBill.total !== null ? activeReviewBill.total : (initialSub + (Number(activeReviewBill.tax) || 0));
+    document.getElementById('review-total').value = initialTotal.toFixed(2);
 
     renderReviewItems();
 }
@@ -1604,11 +1731,15 @@ function showReviewStep() {
 function renderReviewItems() {
     const tbody = document.getElementById('review-items-body');
     const catalogOptions = items.map(cat => `<option value="${escapeHtml(String(cat._id))}">${escapeHtml(cat.name)} (₹${Number(cat.price).toFixed(2)})</option>`).join('');
+    const dateKey = getActiveScanDateKey() || '';
+    const dayEntries = (activeReviewBill.entries && activeReviewBill.entries[dateKey]) || {};
 
     tbody.innerHTML = activeReviewBill.items.map((item, idx) => {
         const lowConf = item.confidence < 0.65;
         const confClass = lowConf ? 'low-confidence' : '';
         const isMatched = Boolean(item.matchedItemId);
+        const dayQty = Number(dayEntries[String(item.rowId)]) || 0;
+        const daySubtotal = Math.round(dayQty * (Number(item.unitPrice) || 0) * 100) / 100;
 
         const catalogRow = isMatched
             ? `<div class="item-catalog-row">
@@ -1626,9 +1757,9 @@ function renderReviewItems() {
                 <input type="text" class="review-item-name ${confClass}" value="${escapeHtml(item.name)}" placeholder="Item name">
                 ${catalogRow}
             </td>
-            <td class="col-review-qty"><input type="number" class="review-item-qty ${confClass}" min="0" step="any" value="${Number(item.qty) || 0}"></td>
             <td class="col-review-price"><input type="number" class="review-item-price ${confClass}" min="0" step="0.01" value="${Number(item.unitPrice) || 0}"></td>
-            <td class="col-review-total"><input type="number" class="review-item-total ${confClass}" min="0" step="0.01" value="${Number(item.lineTotal) || 0}"></td>
+            <td class="col-review-qty"><input type="number" class="review-item-qty ${confClass}" min="0" step="any" value="${dayQty}"></td>
+            <td class="col-review-total"><input type="number" class="review-item-total ${confClass}" min="0" step="0.01" value="${daySubtotal.toFixed(2)}"></td>
             <td class="col-review-action text-center"><button type="button" class="btn-danger-icon" data-action="remove-row" title="Remove row">×</button></td>
         </tr>`;
     }).join('');
@@ -1636,8 +1767,14 @@ function renderReviewItems() {
 
 function addReviewRow() {
     if (!activeReviewBill) return;
+    const rowId = `row_${Date.now()}`;
+    const dateKey = getActiveScanDateKey();
+    if (dateKey) {
+        if (!activeReviewBill.entries[dateKey]) activeReviewBill.entries[dateKey] = {};
+        activeReviewBill.entries[dateKey][rowId] = 1;
+    }
     activeReviewBill.items.push({
-        rowId: `row_${Date.now()}`,
+        rowId,
         name: '',
         qty: 1,
         unitPrice: 0,
@@ -1648,6 +1785,7 @@ function addReviewRow() {
         matchScore: 0
     });
     renderReviewItems();
+    recalcReviewTotalsFromItems();
 }
 
 function handleReviewTableInput(event) {
@@ -1657,16 +1795,28 @@ function handleReviewTableInput(event) {
     const item = activeReviewBill.items[idx];
     if (!item) return;
 
+    const dateKey = getActiveScanDateKey();
+
     if (event.target.classList.contains('review-item-name')) {
         item.name = event.target.value;
     } else if (event.target.classList.contains('review-item-qty') || event.target.classList.contains('review-item-price')) {
-        item.qty = Number(tr.querySelector('.review-item-qty').value) || 0;
-        item.unitPrice = Number(tr.querySelector('.review-item-price').value) || 0;
-        item.lineTotal = Math.round(item.qty * item.unitPrice * 100) / 100;
-        tr.querySelector('.review-item-total').value = item.lineTotal.toFixed(2);
+        const qty = Number(tr.querySelector('.review-item-qty').value) || 0;
+        const unitPrice = Number(tr.querySelector('.review-item-price').value) || 0;
+        item.unitPrice = unitPrice;
+        if (dateKey) {
+            if (!activeReviewBill.entries[dateKey]) activeReviewBill.entries[dateKey] = {};
+            activeReviewBill.entries[dateKey][String(item.rowId)] = qty;
+        }
+        const dayTotal = Math.round(qty * unitPrice * 100) / 100;
+        tr.querySelector('.review-item-total').value = dayTotal.toFixed(2);
         recalcReviewTotalsFromItems();
     } else if (event.target.classList.contains('review-item-total')) {
-        item.lineTotal = Number(event.target.value) || 0;
+        const lineTotal = Number(event.target.value) || 0;
+        const qty = Number(tr.querySelector('.review-item-qty').value) || 0;
+        if (qty > 0) {
+            item.unitPrice = Math.round((lineTotal / qty) * 100) / 100;
+            tr.querySelector('.review-item-price').value = item.unitPrice;
+        }
         recalcReviewTotalsFromItems();
     }
 }
@@ -1715,9 +1865,42 @@ function handleReviewTableClick(event) {
     }
 }
 
+function getAggregatedScannedLines(bill) {
+    if (!bill.period || !bill.entries || !Object.keys(bill.entries).length) {
+        return (bill.items || []).map(it => ({
+            ...it,
+            qty: Number(it.qty) || 0,
+            unitPrice: Number(it.unitPrice) || 0,
+            lineTotal: Number(it.lineTotal) || ((Number(it.qty) || 0) * (Number(it.unitPrice) || 0))
+        }));
+    }
+    const entries = getEntriesForPeriod(bill.period, bill.entries);
+    const qtyByRow = {};
+    Object.values(entries).forEach(dayMap => {
+        Object.entries(dayMap || {}).forEach(([rowId, qty]) => {
+            qtyByRow[rowId] = (qtyByRow[rowId] || 0) + (Number(qty) || 0);
+        });
+    });
+    return (bill.items || []).map(it => {
+        const qty = qtyByRow[String(it.rowId)] || 0;
+        const unitPrice = Number(it.unitPrice) || 0;
+        return {
+            ...it,
+            qty,
+            unitPrice,
+            lineTotal: Math.round(qty * unitPrice * 100) / 100
+        };
+    });
+}
+
+function computeScanPeriodSubtotal() {
+    if (!activeReviewBill) return 0;
+    return getAggregatedScannedLines(activeReviewBill).reduce((sum, it) => sum + (Number(it.lineTotal) || 0), 0);
+}
+
 function recalcReviewTotalsFromItems() {
     if (!activeReviewBill) return;
-    const sub = activeReviewBill.items.reduce((sum, it) => sum + (Number(it.lineTotal) || 0), 0);
+    const sub = computeScanPeriodSubtotal();
     const tax = Number(document.getElementById('review-tax').value) || 0;
     document.getElementById('review-subtotal').value = sub.toFixed(2);
     document.getElementById('review-total').value = (sub + tax).toFixed(2);
@@ -1729,30 +1912,38 @@ function recalcReviewTotalsFromSummary() {
     document.getElementById('review-total').value = (sub + tax).toFixed(2);
 }
 
-function saveReviewedBill(status) {
-    if (!activeReviewBill) return;
+function buildSavedScannedBillSnapshot(status) {
     const vendor = document.getElementById('review-vendor').value.trim();
     const date = document.getElementById('review-date').value;
     const subtotal = Number(document.getElementById('review-subtotal').value) || 0;
     const tax = Number(document.getElementById('review-tax').value) || 0;
     const total = Number(document.getElementById('review-total').value) || 0;
+    const filteredEntries = activeReviewBill.period ? getEntriesForPeriod(activeReviewBill.period, activeReviewBill.entries || {}) : {};
+    const aggregatedItems = getAggregatedScannedLines({ ...activeReviewBill, entries: filteredEntries });
 
-    if (status === 'confirmed' && activeReviewBill.items.length === 0) {
-        alert('Add at least one item before confirming this bill.');
-        return;
-    }
-
-    const saved = {
+    return {
         ...activeReviewBill,
         status,
         vendor: vendor || 'Unknown Vendor',
         date: date || new Date().toISOString().slice(0, 10),
+        entries: filteredEntries,
+        items: aggregatedItems,
         subtotal: Math.round(subtotal * 100) / 100,
         tax: Math.round(tax * 100) / 100,
         total: Math.round(total * 100) / 100,
         updatedAt: new Date().toISOString(),
         confirmedAt: status === 'confirmed' ? new Date().toISOString() : activeReviewBill.confirmedAt || null
     };
+}
+
+function saveReviewedBill(status) {
+    if (!activeReviewBill) return;
+    if (status === 'confirmed' && activeReviewBill.items.length === 0) {
+        alert('Add at least one item before confirming this bill.');
+        return;
+    }
+
+    const saved = buildSavedScannedBillSnapshot(status);
 
     const existingIdx = scannedBills.findIndex(b => b.id === saved.id);
     if (existingIdx >= 0) scannedBills[existingIdx] = saved;
@@ -1824,11 +2015,16 @@ function handleScannedBillsListClick(event) {
 }
 
 function printScannedBill(bill) {
-    document.getElementById('print-month-title').textContent = `${bill.vendor || 'Scanned Bill'} · ${bill.date || ''} (${bill.status === 'confirmed' ? 'Confirmed' : 'Draft'})`;
+    const lines = getAggregatedScannedLines(bill).filter(line => Number(line.qty) > 0 || Number(line.lineTotal) !== 0);
+    const months = bill.period ? getBillingMonths(bill.period) : [];
+    const periodLabel = months.length
+        ? `${months[0].name} ${months[0].year}${months.length > 1 ? ` – ${months[months.length - 1].name} ${months[months.length - 1].year}` : ''}`
+        : (bill.date || '');
+    document.getElementById('print-month-title').textContent = `${bill.vendor || 'Scanned Bill'} · ${periodLabel} (${bill.status === 'confirmed' ? 'Confirmed' : 'Draft'})`;
     const printBody = document.getElementById('print-body');
     printBody.innerHTML = '';
 
-    (bill.items || []).forEach((line, index) => {
+    lines.forEach((line, index) => {
         const tr = document.createElement('tr');
         tr.innerHTML = `<td>${index + 1}</td><td>${escapeHtml(line.name)}</td><td>₹${(Number(line.unitPrice) || 0).toFixed(2)}</td><td>${Number(line.qty) || 0}</td><td>₹${(Number(line.lineTotal) || 0).toFixed(2)}</td>`;
         printBody.appendChild(tr);
@@ -1934,9 +2130,28 @@ function handleDashRecentTemplatesClick(event) {
 
 function exportScannedBillCSV(bill) {
     let csv = 'Vendor,Date,Status,Item Name,Qty,Unit Price (INR),Line Total (INR)\n';
-    (bill.items || []).forEach(line => {
-        csv += `"${(bill.vendor || '').replace(/"/g, '""')}","${bill.date || ''}","${bill.status}","${(line.name || '').replace(/"/g, '""')}",${Number(line.qty) || 0},${(Number(line.unitPrice) || 0).toFixed(2)},${(Number(line.lineTotal) || 0).toFixed(2)}\n`;
-    });
+    const months = bill.period ? getBillingMonths(bill.period) : [];
+
+    if (months.length && bill.entries && Object.keys(bill.entries).length) {
+        months.forEach(month => {
+            for (let day = 1; day <= month.days; day++) {
+                const dateKey = `${month.year}-${String(month.month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                const dayMap = bill.entries[dateKey] || {};
+                (bill.items || []).forEach(line => {
+                    const qty = Number(dayMap[String(line.rowId)]) || 0;
+                    if (!qty) return;
+                    const unitPrice = Number(line.unitPrice) || 0;
+                    const lineTotal = qty * unitPrice;
+                    csv += `"${(bill.vendor || '').replace(/"/g, '""')}","${month.name} ${day}, ${month.year}","${bill.status}","${(line.name || '').replace(/"/g, '""')}",${qty},${unitPrice.toFixed(2)},${lineTotal.toFixed(2)}\n`;
+                });
+            }
+        });
+    } else {
+        (bill.items || []).forEach(line => {
+            csv += `"${(bill.vendor || '').replace(/"/g, '""')}","${bill.date || ''}","${bill.status}","${(line.name || '').replace(/"/g, '""')}",${Number(line.qty) || 0},${(Number(line.unitPrice) || 0).toFixed(2)},${(Number(line.lineTotal) || 0).toFixed(2)}\n`;
+        });
+    }
+
     csv += `,,,,,Subtotal:,${(Number(bill.subtotal) || 0).toFixed(2)}\n`;
     csv += `,,,,,Tax/GST:,${(Number(bill.tax) || 0).toFixed(2)}\n`;
     csv += `,,,,,Total:,${(Number(bill.total) || 0).toFixed(2)}\n`;

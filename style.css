@@ -1,4 +1,5 @@
 :root {
+    color-scheme: dark;
     --bg-dark: #0b0e14;
     --card-bg: #131720;
     --card-border: #232936;
@@ -455,16 +456,19 @@ button.dashboard-action-card:hover .dashboard-action-arrow { transform: translat
 .template-name-row input { flex: 1; min-width: 150px; padding: 0.75rem 0.9rem; border: 1px solid var(--input-border); border-radius: var(--radius-md); background: var(--input-bg); color: var(--text-primary); font: 0.9rem var(--font-ui); }
 .template-period-config { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(180px, 1.2fr) minmax(120px, 0.8fr) auto; align-items: end; gap: 0.9rem; margin: 1.25rem 0; padding: 1rem; border: 1px solid var(--card-border); border-radius: var(--radius-md); background: rgba(15, 23, 42, 0.35); }
 .template-period-config .input-group { min-width: 0; }
-.template-period-config input, .template-period-config select, .day-selectors select { width: 100%; padding: 0.7rem 0.8rem; border: 1px solid var(--input-border); border-radius: 0.6rem; background: var(--input-bg); color: var(--text-primary); font: 0.9rem var(--font-ui); }
-.template-period-config select option, .day-selectors select option { color: #0f172a; }
+.template-period-config input, .template-period-config select, .day-selectors select { width: 100%; padding: 0.65rem 0.75rem; border: 1px solid var(--input-border); border-radius: var(--radius-sm); background: var(--input-bg); color: var(--text-primary); font: 0.88rem var(--font-ui); }
+select, select option { background-color: #131720; color: var(--text-primary); }
 .billing-day-navigation { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: 1rem 0; padding: 0.9rem 1rem; border: 1px solid var(--input-border); border-radius: var(--radius-md); background: var(--input-bg); }
 .billing-day-navigation .eyebrow { margin-bottom: 0.15rem; }
 .billing-day-navigation p { color: var(--text-secondary); font-size: 0.85rem; }
 .billing-day-navigation > strong { color: var(--text-primary); white-space: nowrap; }
-.day-selectors { display: flex; align-items: center; gap: 0.5rem; }
+.day-selectors { display: flex; align-items: center; gap: 0.55rem; }
 .day-selectors label { color: var(--text-secondary); font-size: 0.78rem; }
-.day-selectors select { min-width: 115px; }
-.template-name-row input:focus, .template-qty-input:focus { outline: 2px solid rgba(99, 102, 241, 0.6); outline-offset: 1px; }
+.day-selectors select { min-width: 155px; }
+#billing-entry-day, #scan-entry-day { min-width: 96px; }
+.items-section-header { display: flex; justify-content: space-between; align-items: center; margin: 1rem 0 0.6rem; }
+.items-section-header h4 { font-size: 0.95rem; font-weight: 700; color: var(--text-primary); }
+.template-name-row input:focus, .template-qty-input:focus, .template-period-config input:focus, .template-period-config select:focus, .day-selectors select:focus { outline: none; border-color: var(--accent-indigo); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18); }
 .template-table th, .template-table td { padding: 0.85rem 1rem; }
 .template-qty-input { width: 90px; padding: 0.5rem 0.6rem; border: 1px solid var(--input-border); border-radius: 0.55rem; background: var(--input-bg); color: var(--text-primary); font: 600 0.9rem var(--font-mono); }
 .template-line-total { color: var(--accent-emerald); font: 700 0.9rem var(--font-mono); }
@@ -1417,11 +1421,22 @@ td.daily-cell {
     margin-bottom: 1rem;
 }
 
-.review-items-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 0.5rem;
+.scan-period-config {
+    margin: 0.75rem 0;
+    padding: 0.85rem;
+}
+
+.scan-modal-content .billing-day-navigation {
+    margin: 0.75rem 0;
+    padding: 0.8rem 0.95rem;
+}
+
+.review-actions {
+    flex-wrap: wrap;
+}
+
+.review-actions #review-discard-btn {
+    margin-right: auto;
 }
 
 .btn-sm {

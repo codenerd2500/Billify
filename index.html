@@ -365,7 +365,6 @@
                 <div class="template-name-row">
                     <label for="template-name">Template name</label>
                     <input type="text" id="template-name" placeholder="e.g. Weekly laundry order" maxlength="60">
-                    <button type="button" id="template-add-item-btn" class="btn btn-secondary">+ Add item</button>
                 </div>
                 <div class="template-period-config">
                     <div class="input-group"><label for="billing-month-count">Number of months</label><input type="number" id="billing-month-count" min="1" max="36" value="1"></div>
@@ -377,6 +376,10 @@
                     <div><span class="eyebrow">DAILY ENTRIES</span><p id="billing-period-summary">Set a billing period to generate daily entries.</p></div>
                     <div class="day-selectors"><label for="billing-entry-month">Month</label><select id="billing-entry-month"></select><label for="billing-entry-day">Day</label><select id="billing-entry-day"></select></div>
                     <strong id="billing-entry-date"></strong>
+                </div>
+                <div class="items-section-header">
+                    <h4>Bill Items</h4>
+                    <button type="button" id="template-add-item-btn" class="btn btn-secondary btn-sm">+ Add item</button>
                 </div>
                 <div class="billing-table-wrapper template-table-wrap">
                     <table class="template-table">
@@ -541,9 +544,22 @@
                     </div>
                 </div>
 
-                <div class="review-items-header">
-                    <h4>Extracted Items</h4>
-                    <button type="button" id="review-add-row-btn" class="btn btn-secondary btn-sm">+ Add Row</button>
+                <div class="template-period-config scan-period-config">
+                    <div class="input-group"><label for="scan-month-count">Number of months</label><input type="number" id="scan-month-count" min="1" max="36" value="1"></div>
+                    <div class="input-group"><label for="scan-start-month">Starting month</label><select id="scan-start-month"></select></div>
+                    <div class="input-group"><label for="scan-start-year">Year</label><input type="number" id="scan-start-year" min="1900" max="9999"></div>
+                    <button type="button" id="scan-generate-days-btn" class="btn btn-secondary">Generate days</button>
+                </div>
+
+                <div id="scan-day-navigation" class="billing-day-navigation">
+                    <div><span class="eyebrow">DAILY ENTRIES</span><p id="scan-period-summary">1 month · 30 daily entry days</p></div>
+                    <div class="day-selectors"><label for="scan-entry-month">Month</label><select id="scan-entry-month"></select><label for="scan-entry-day">Day</label><select id="scan-entry-day"></select></div>
+                    <strong id="scan-entry-date"></strong>
+                </div>
+
+                <div class="items-section-header">
+                    <h4>Bill Items</h4>
+                    <button type="button" id="review-add-row-btn" class="btn btn-secondary btn-sm">+ Add item</button>
                 </div>
 
                 <div class="billing-table-wrapper review-table-wrap">
@@ -551,9 +567,9 @@
                         <thead>
                             <tr>
                                 <th class="col-review-item">Item</th>
-                                <th class="col-review-qty">Qty</th>
-                                <th class="col-review-price">Unit Price (₹)</th>
-                                <th class="col-review-total text-right">Total (₹)</th>
+                                <th class="col-review-price">Price per piece (₹)</th>
+                                <th class="col-review-qty">Qty for this day</th>
+                                <th class="col-review-total text-right">Subtotal (₹)</th>
                                 <th class="col-review-action"></th>
                             </tr>
                         </thead>
@@ -563,7 +579,7 @@
 
                 <div class="review-totals-grid">
                     <div class="input-group">
-                        <label for="review-subtotal">Subtotal (₹)</label>
+                        <label for="review-subtotal">Period Subtotal (₹)</label>
                         <input type="number" id="review-subtotal" step="0.01" min="0" placeholder="0.00">
                     </div>
                     <div class="input-group">
@@ -578,6 +594,8 @@
 
                 <div class="modal-actions review-actions">
                     <button type="button" id="review-discard-btn" class="btn btn-outline">Discard</button>
+                    <button type="button" id="review-print-btn" class="btn btn-outline">Print bill</button>
+                    <button type="button" id="review-export-btn" class="btn btn-outline">Export CSV</button>
                     <button type="button" id="review-save-draft-btn" class="btn btn-secondary">Save as Draft</button>
                     <button type="button" id="review-confirm-btn" class="btn btn-primary">Confirm Bill</button>
                 </div>
