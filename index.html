@@ -37,9 +37,12 @@
                     <p class="app-subtitle">Smart Daily Billing & Revenue Management</p>
                 </div>
             </div>
-            <div class="server-status" id="server-status" title="Server Connection Status">
-                <span class="status-dot"></span>
-                <span class="status-text" id="status-text">Checking server...</span>
+            <div class="header-actions">
+                <div class="server-status" id="server-status" title="Local Storage Status">
+                    <span class="status-dot"></span>
+                    <span class="status-text" id="status-text">Saved on this device</span>
+                </div>
+                <button type="button" id="header-scan-btn" class="btn btn-primary btn-sm">+ Scan Bill</button>
             </div>
         </header>
 
@@ -102,17 +105,82 @@
             </div>
         </section>
 
+        <section class="dashboard-overview" id="dashboard-overview" aria-label="Workspace summary">
+            <div class="overview-card">
+                <div class="overview-top">
+                    <span class="overview-label">Confirmed Scanned Bills</span>
+                    <span class="overview-icon overview-icon-emerald">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                    </span>
+                </div>
+                <strong class="overview-value currency-font" id="dash-scanned-total">₹0.00</strong>
+                <span class="overview-sub" id="dash-scanned-sub">0 confirmed · 0 drafts</span>
+            </div>
+
+            <div class="overview-card">
+                <div class="overview-top">
+                    <span class="overview-label">Saved Templates</span>
+                    <span class="overview-icon overview-icon-blue">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+                    </span>
+                </div>
+                <strong class="overview-value" id="dash-templates-count">0</strong>
+                <span class="overview-sub" id="dash-templates-sub">Reusable manual bills</span>
+            </div>
+
+            <div class="overview-card">
+                <div class="overview-top">
+                    <span class="overview-label">Catalog Items</span>
+                    <span class="overview-icon overview-icon-slate">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+                    </span>
+                </div>
+                <strong class="overview-value" id="dash-catalog-count">0</strong>
+                <span class="overview-sub">Available for OCR auto-match</span>
+            </div>
+        </section>
+
         <section class="dashboard-actions" aria-label="Billing options">
-            <button type="button" class="dashboard-action-card" id="dashboard-templates-btn">
-                <span class="dashboard-action-icon">▤</span>
-                <span><strong>Templates</strong><small>Create a manual bill or reuse a saved template</small></span>
-                <span class="dashboard-action-arrow">→</span>
-            </button>
             <button type="button" class="dashboard-action-card" id="dashboard-scan-btn">
-                <span class="dashboard-action-icon scan-icon">OCR</span>
-                <span><strong>Scan a Bill</strong><small>Take a photo or upload a receipt/PDF to autofill</small></span>
+                <span class="dashboard-action-icon scan-icon">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                </span>
+                <span>
+                    <strong>Scan a Bill</strong>
+                    <small>Take a photo or upload an image/PDF to extract items automatically</small>
+                    <span class="action-meta-tags"><span>Camera & PDF</span><span>Auto-match catalog</span></span>
+                </span>
                 <span class="dashboard-action-arrow">→</span>
             </button>
+            <button type="button" class="dashboard-action-card" id="dashboard-templates-btn">
+                <span class="dashboard-action-icon">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                </span>
+                <span>
+                    <strong>Templates & Manual Bills</strong>
+                    <small>Build recurring day-by-day bills or reuse saved rate sheets</small>
+                    <span class="action-meta-tags"><span>Multi-month</span><span>Print & CSV</span></span>
+                </span>
+                <span class="dashboard-action-arrow">→</span>
+            </button>
+        </section>
+
+        <section class="dashboard-recent" id="dashboard-recent" aria-label="Recent workspace activity">
+            <div class="recent-panel">
+                <div class="recent-panel-header">
+                    <h3>Recent Scanned Bills</h3>
+                    <button type="button" class="text-link-btn" id="dash-view-scanned-btn">View all →</button>
+                </div>
+                <div id="dash-recent-scanned" class="recent-list"></div>
+            </div>
+
+            <div class="recent-panel">
+                <div class="recent-panel-header">
+                    <h3>Saved Templates</h3>
+                    <button type="button" class="text-link-btn" id="dash-view-templates-btn">View all →</button>
+                </div>
+                <div id="dash-recent-templates" class="recent-list"></div>
+            </div>
         </section>
 
         <!-- Main Controls Panel -->
@@ -482,12 +550,11 @@
                     <table class="review-table">
                         <thead>
                             <tr>
-                                <th>Item Name</th>
-                                <th>Catalog Match</th>
-                                <th>Qty</th>
-                                <th>Unit Price (₹)</th>
-                                <th class="text-right">Line Total (₹)</th>
-                                <th></th>
+                                <th class="col-review-item">Item</th>
+                                <th class="col-review-qty">Qty</th>
+                                <th class="col-review-price">Unit Price (₹)</th>
+                                <th class="col-review-total text-right">Total (₹)</th>
+                                <th class="col-review-action"></th>
                             </tr>
                         </thead>
                         <tbody id="review-items-body"></tbody>

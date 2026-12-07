@@ -83,6 +83,7 @@ async function init() {
     setupLocalDataControls();
     setupScanListeners();
     renderScannedBills();
+    renderDashboardOverview();
     renderTable();
     updateMetrics();
 }
@@ -682,6 +683,7 @@ async function importLocalData(event) {
         persistTemplates();
         renderTemplateLibrary();
         renderScannedBills();
+        renderDashboardOverview();
         alert('Local catalog and templates restored.');
     } catch (error) {
         alert(error.message || 'Could not read that backup file.');
@@ -799,6 +801,8 @@ function switchView(viewId) {
         showTemplateLibrary();
     } else if (viewId === 'scanned-view') {
         renderScannedBills();
+    } else if (viewId === 'dashboard-view') {
+        renderDashboardOverview();
     }
 }
 
@@ -937,6 +941,7 @@ function handleTemplateListClick(event) {
         savedTemplates = savedTemplates.filter(entry => entry.id !== template.id);
         persistTemplates();
         renderTemplateLibrary();
+        renderDashboardOverview();
     } else {
         openTemplate(template, button.dataset.action === 'edit');
     }
@@ -974,6 +979,7 @@ function saveTemplate() {
     document.getElementById('template-editor-title').textContent = 'Edit template';
     document.getElementById('save-template-btn').textContent = 'Save changes';
     renderTemplateLibrary();
+    renderDashboardOverview();
     alert(`“${name}” saved. You can reopen it anytime from Templates.`);
 }
 
@@ -1133,8 +1139,13 @@ function persistScannedBills() {
 
 function setupScanListeners() {
     document.getElementById('dashboard-scan-btn').addEventListener('click', () => openScanModal());
+    document.getElementById('header-scan-btn').addEventListener('click', () => openScanModal());
     document.getElementById('open-scan-modal-btn').addEventListener('click', () => openScanModal());
     document.getElementById('empty-scan-bill-btn').addEventListener('click', () => openScanModal());
+    document.getElementById('dash-view-scanned-btn').addEventListener('click', () => switchView('scanned-view'));
+    document.getElementById('dash-view-templates-btn').addEventListener('click', () => switchView('templates-view'));
+    document.getElementById('dash-recent-scanned').addEventListener('click', handleDashRecentScannedClick);
+    document.getElementById('dash-recent-templates').addEventListener('click', handleDashRecentTemplatesClick);
     document.getElementById('scan-modal-close-btn').addEventListener('click', closeScanModal);
     document.getElementById('scan-modal-backdrop').addEventListener('click', closeScanModal);
     document.getElementById('scan-cancel-btn').addEventListener('click', closeScanModal);
@@ -1598,32 +1609,29 @@ function renderReviewItems() {
         const lowConf = item.confidence < 0.65;
         const confClass = lowConf ? 'low-confidence' : '';
         const isMatched = Boolean(item.matchedItemId);
-        const badgeText = isMatched ? `Matched: ${escapeHtml(item.matchedName || 'Catalog')}` : 'New item';
+
+        const catalogRow = isMatched
+            ? `<div class="item-catalog-row">
+                    <span class="match-badge matched">✓ In catalog: ${escapeHtml(item.matchedName || 'Saved')}</span>
+                    <button type="button" class="text-link-btn" data-action="unlink-catalog">Unlink</button>
+               </div>`
+            : `<div class="item-catalog-row">
+                    <span class="match-badge new">New item</span>
+                    <button type="button" class="text-link-btn" data-action="add-catalog">+ Save to catalog</button>
+                    ${items.length ? `<select class="review-match-select" aria-label="Link to existing catalog item"><option value="">Link existing…</option>${catalogOptions}</select>` : ''}
+               </div>`;
 
         return `<tr data-index="${idx}">
-            <td><input type="text" class="review-item-name ${confClass}" value="${escapeHtml(item.name)}" placeholder="Item name"></td>
-            <td>
-                <div class="match-cell">
-                    <span class="match-badge ${isMatched ? 'matched' : 'new'}">${badgeText}</span>
-                    <select class="review-match-select" aria-label="Catalog match">
-                        <option value="">-- New item --</option>
-                        ${catalogOptions}
-                    </select>
-                    ${!isMatched ? `<button type="button" class="add-catalog-mini-btn" data-action="add-catalog">+ Add to my items</button>` : ''}
-                </div>
+            <td class="col-review-item">
+                <input type="text" class="review-item-name ${confClass}" value="${escapeHtml(item.name)}" placeholder="Item name">
+                ${catalogRow}
             </td>
-            <td><input type="number" class="review-item-qty ${confClass}" min="0" step="any" value="${Number(item.qty) || 0}"></td>
-            <td><input type="number" class="review-item-price ${confClass}" min="0" step="0.01" value="${Number(item.unitPrice) || 0}"></td>
-            <td><input type="number" class="review-item-total ${confClass}" min="0" step="0.01" value="${Number(item.lineTotal) || 0}"></td>
-            <td class="text-center"><button type="button" class="btn-danger-icon" data-action="remove-row" title="Remove row">×</button></td>
+            <td class="col-review-qty"><input type="number" class="review-item-qty ${confClass}" min="0" step="any" value="${Number(item.qty) || 0}"></td>
+            <td class="col-review-price"><input type="number" class="review-item-price ${confClass}" min="0" step="0.01" value="${Number(item.unitPrice) || 0}"></td>
+            <td class="col-review-total"><input type="number" class="review-item-total ${confClass}" min="0" step="0.01" value="${Number(item.lineTotal) || 0}"></td>
+            <td class="col-review-action text-center"><button type="button" class="btn-danger-icon" data-action="remove-row" title="Remove row">×</button></td>
         </tr>`;
     }).join('');
-
-    // Set selected value on each catalog dropdown
-    Array.from(tbody.querySelectorAll('tr')).forEach((tr, idx) => {
-        const select = tr.querySelector('.review-match-select');
-        if (select) select.value = activeReviewBill.items[idx].matchedItemId || '';
-    });
 }
 
 function addReviewRow() {
@@ -1685,6 +1693,10 @@ function handleReviewTableClick(event) {
         activeReviewBill.items.splice(idx, 1);
         renderReviewItems();
         recalcReviewTotalsFromItems();
+    } else if (btn.dataset.action === 'unlink-catalog') {
+        activeReviewBill.items[idx].matchedItemId = null;
+        activeReviewBill.items[idx].matchedName = null;
+        renderReviewItems();
     } else if (btn.dataset.action === 'add-catalog') {
         const item = activeReviewBill.items[idx];
         const cleanName = (item.name || '').trim();
@@ -1699,6 +1711,7 @@ function handleReviewTableClick(event) {
         item.matchedItemId = newId;
         item.matchedName = cleanName;
         renderReviewItems();
+        renderDashboardOverview();
     }
 }
 
@@ -1749,6 +1762,7 @@ function saveReviewedBill(status) {
 
     closeScanModal();
     renderScannedBills();
+    renderDashboardOverview();
     switchView('scanned-view');
 }
 
@@ -1801,6 +1815,7 @@ function handleScannedBillsListClick(event) {
         scannedBills = scannedBills.filter(b => b.id !== bill.id);
         persistScannedBills();
         renderScannedBills();
+        renderDashboardOverview();
     } else if (action === 'print') {
         printScannedBill(bill);
     } else if (action === 'csv') {
@@ -1821,6 +1836,100 @@ function printScannedBill(bill) {
 
     document.getElementById('print-grand-total').textContent = `₹${(Number(bill.total) || 0).toFixed(2)}`;
     window.print();
+}
+
+function renderDashboardOverview() {
+    const confirmedBills = scannedBills.filter(b => b.status === 'confirmed');
+    const draftBills = scannedBills.filter(b => b.status !== 'confirmed');
+    const confirmedTotal = confirmedBills.reduce((sum, b) => sum + (Number(b.total) || 0), 0);
+
+    const totalEl = document.getElementById('dash-scanned-total');
+    const subEl = document.getElementById('dash-scanned-sub');
+    const tplEl = document.getElementById('dash-templates-count');
+    const catEl = document.getElementById('dash-catalog-count');
+
+    if (totalEl) totalEl.textContent = `₹${confirmedTotal.toFixed(2)}`;
+    if (subEl) subEl.textContent = `${confirmedBills.length} confirmed · ${draftBills.length} ${draftBills.length === 1 ? 'draft' : 'drafts'}`;
+    if (tplEl) tplEl.textContent = String(savedTemplates.length);
+    if (catEl) catEl.textContent = String(items.length);
+
+    const recentScannedEl = document.getElementById('dash-recent-scanned');
+    if (recentScannedEl) {
+        const recent = scannedBills.slice(0, 4);
+        if (!recent.length) {
+            recentScannedEl.innerHTML = `<div class="recent-empty">
+                <p>No bills scanned yet. Snap a receipt or upload a PDF to extract items automatically.</p>
+                <button type="button" class="btn btn-secondary btn-sm" data-dash-action="new-scan">+ Scan first bill</button>
+            </div>`;
+        } else {
+            recentScannedEl.innerHTML = recent.map(bill => {
+                const isConf = bill.status === 'confirmed';
+                return `<button type="button" class="recent-item-row" data-bill-id="${escapeHtml(bill.id)}">
+                    <div class="recent-item-main">
+                        <strong>${escapeHtml(bill.vendor || 'Unknown Vendor')}</strong>
+                        <small>${escapeHtml(bill.date || '--')} · ${(bill.items || []).length} items</small>
+                    </div>
+                    <div class="recent-item-right">
+                        <span class="status-pill ${isConf ? 'confirmed' : 'draft'}">${isConf ? 'Confirmed' : 'Draft'}</span>
+                        <span class="recent-amount">₹${(Number(bill.total) || 0).toFixed(2)}</span>
+                    </div>
+                </button>`;
+            }).join('');
+        }
+    }
+
+    const recentTemplatesEl = document.getElementById('dash-recent-templates');
+    if (recentTemplatesEl) {
+        const recentTpls = savedTemplates.slice(0, 4);
+        if (!recentTpls.length) {
+            recentTemplatesEl.innerHTML = `<div class="recent-empty">
+                <p>No saved templates yet. Create a manual rate sheet or daily billing template.</p>
+                <button type="button" class="btn btn-secondary btn-sm" data-dash-action="new-template">+ Create template</button>
+            </div>`;
+        } else {
+            recentTemplatesEl.innerHTML = recentTpls.map(tpl => {
+                const lines = getAggregatedTemplateLines(tpl);
+                const total = lines.reduce((sum, l) => sum + Number(l.subtotal || 0), 0);
+                return `<button type="button" class="recent-item-row" data-template-id="${escapeHtml(tpl.id)}">
+                    <div class="recent-item-main">
+                        <strong>${escapeHtml(tpl.name)}</strong>
+                        <small>${lines.length} ${lines.length === 1 ? 'item' : 'items'}</small>
+                    </div>
+                    <div class="recent-item-right">
+                        <span class="recent-amount">₹${total.toFixed(2)}</span>
+                    </div>
+                </button>`;
+            }).join('');
+        }
+    }
+}
+
+function handleDashRecentScannedClick(event) {
+    const newBtn = event.target.closest('button[data-dash-action="new-scan"]');
+    if (newBtn) {
+        openScanModal();
+        return;
+    }
+    const row = event.target.closest('button[data-bill-id]');
+    if (!row) return;
+    const bill = scannedBills.find(b => b.id === row.dataset.billId);
+    if (bill) openScanModal(bill);
+}
+
+function handleDashRecentTemplatesClick(event) {
+    const newBtn = event.target.closest('button[data-dash-action="new-template"]');
+    if (newBtn) {
+        switchView('templates-view');
+        createTemplate();
+        return;
+    }
+    const row = event.target.closest('button[data-template-id]');
+    if (!row) return;
+    const tpl = savedTemplates.find(t => t.id === row.dataset.templateId);
+    if (tpl) {
+        switchView('templates-view');
+        openTemplate(tpl, true);
+    }
 }
 
 function exportScannedBillCSV(bill) {
