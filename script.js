@@ -1,6 +1,12 @@
 const API_URL = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
     ? 'http://localhost:3000'
     : '/api';
+const OCR_SCAN_URL = (window.location.protocol === 'file:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+    ? 'http://localhost:3000/api/ocr/scan'
+    : '/api/ocr/scan';
+const MAX_SCAN_FILE_BYTES = 10 * 1024 * 1024; // 10 MB user-facing limit
+const PDFJS_CDN_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+const PDFJS_WORKER_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 
 // App State
 let isServerConnected = false;
@@ -21,6 +27,10 @@ let editorPeriod = null;
 let billingEntries = {};
 let selectedBillingMonth = 0;
 let selectedBillingDay = 1;
+let scannedBills = loadScannedBills();
+let pendingScanImages = [];
+let activeReviewBill = null;
+let webcamStream = null;
 
 // DOM Elements
 const serverStatus = document.getElementById('server-status');
@@ -71,6 +81,8 @@ async function init() {
     await fetchItems();
     migrateCatalogToSavedTemplate();
     setupLocalDataControls();
+    setupScanListeners();
+    renderScannedBills();
     renderTable();
     updateMetrics();
 }
@@ -642,7 +654,7 @@ function setupLocalDataControls() {
 }
 
 function exportLocalData() {
-    const backup = { version: 1, exportedAt: new Date().toISOString(), catalog: items, templates: savedTemplates };
+    const backup = { version: 1, exportedAt: new Date().toISOString(), catalog: items, templates: savedTemplates, scannedBills };
     const blobUrl = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }));
     const link = document.createElement('a');
     link.href = blobUrl;
@@ -662,9 +674,14 @@ async function importLocalData(event) {
         if (!confirm('Replace the catalog and saved templates on this device with this backup?')) return;
         items = backup.catalog.map((item, index) => ({ _id: String(item._id || item.itemId || `local_${index}`), name: String(item.name || ''), price: Number(item.price) || 0 })).filter(item => item.name);
         savedTemplates = backup.templates;
+        if (Array.isArray(backup.scannedBills)) {
+            scannedBills = backup.scannedBills;
+            persistScannedBills();
+        }
         saveLocalCatalog();
         persistTemplates();
         renderTemplateLibrary();
+        renderScannedBills();
         alert('Local catalog and templates restored.');
     } catch (error) {
         alert(error.message || 'Could not read that backup file.');
@@ -780,6 +797,8 @@ function switchView(viewId) {
     document.querySelectorAll('.nav-link').forEach(button => button.classList.toggle('active', button.dataset.view === viewId));
     if (viewId === 'templates-view') {
         showTemplateLibrary();
+    } else if (viewId === 'scanned-view') {
+        renderScannedBills();
     }
 }
 
@@ -1086,6 +1105,739 @@ function escapeHtml(str) {
     return str.replace(/[&<>'"]/g, 
         tag => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[tag] || tag)
     );
+}
+
+// --- OCR Bill Scanning & Scanned Bills ---
+
+function loadScannedBills() {
+    try {
+        const raw = JSON.parse(localStorage.getItem('billify_scanned_bills') || '[]');
+        return Array.isArray(raw) ? raw : [];
+    } catch (err) {
+        return [];
+    }
+}
+
+function persistScannedBills() {
+    try {
+        localStorage.setItem('billify_scanned_bills', JSON.stringify(scannedBills));
+        return true;
+    } catch (err) {
+        const isQuota = err && (err.name === 'QuotaExceededError' || err.code === 22);
+        alert(isQuota
+            ? 'Browser storage is full. Please delete old scanned bills or export a backup first.'
+            : 'Could not save scanned bills to local storage.');
+        return false;
+    }
+}
+
+function setupScanListeners() {
+    document.getElementById('dashboard-scan-btn').addEventListener('click', () => openScanModal());
+    document.getElementById('open-scan-modal-btn').addEventListener('click', () => openScanModal());
+    document.getElementById('empty-scan-bill-btn').addEventListener('click', () => openScanModal());
+    document.getElementById('scan-modal-close-btn').addEventListener('click', closeScanModal);
+    document.getElementById('scan-modal-backdrop').addEventListener('click', closeScanModal);
+    document.getElementById('scan-cancel-btn').addEventListener('click', closeScanModal);
+    document.getElementById('review-discard-btn').addEventListener('click', closeScanModal);
+
+    document.getElementById('scan-take-photo-btn').addEventListener('click', handleTakePhotoClick);
+    document.getElementById('scan-upload-file-btn').addEventListener('click', () => {
+        stopWebcam();
+        document.getElementById('scan-file-input').click();
+    });
+    document.getElementById('scan-camera-input').addEventListener('change', (e) => handleSelectedFiles(e.target.files, e.target));
+    document.getElementById('scan-file-input').addEventListener('change', (e) => handleSelectedFiles(e.target.files, e.target));
+
+    document.getElementById('webcam-capture-btn').addEventListener('click', captureWebcamPhoto);
+    document.getElementById('webcam-retake-btn').addEventListener('click', retakeWebcamPhoto);
+    document.getElementById('webcam-close-btn').addEventListener('click', stopWebcam);
+    document.getElementById('scan-submit-btn').addEventListener('click', submitScan);
+
+    document.getElementById('review-add-row-btn').addEventListener('click', addReviewRow);
+    document.getElementById('review-items-body').addEventListener('input', handleReviewTableInput);
+    document.getElementById('review-items-body').addEventListener('change', handleReviewTableChange);
+    document.getElementById('review-items-body').addEventListener('click', handleReviewTableClick);
+    document.getElementById('review-tax').addEventListener('input', recalcReviewTotalsFromSummary);
+    document.getElementById('review-subtotal').addEventListener('input', recalcReviewTotalsFromSummary);
+    document.getElementById('review-save-draft-btn').addEventListener('click', () => saveReviewedBill('draft'));
+    document.getElementById('review-confirm-btn').addEventListener('click', () => saveReviewedBill('confirmed'));
+
+    document.getElementById('scanned-bills-list').addEventListener('click', handleScannedBillsListClick);
+}
+
+function isMobileDevice() {
+    return window.matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+}
+
+function openScanModal(existingBill = null) {
+    resetScanModalState();
+    document.getElementById('scan-bill-modal').classList.remove('hidden');
+
+    if (existingBill) {
+        activeReviewBill = JSON.parse(JSON.stringify(existingBill));
+        showReviewStep();
+    } else {
+        document.getElementById('scan-modal-title').textContent = 'Scan a Bill';
+        document.getElementById('scan-upload-step').classList.remove('hidden');
+        document.getElementById('scan-review-step').classList.add('hidden');
+    }
+}
+
+function closeScanModal() {
+    stopWebcam();
+    clearPendingScanImages();
+    activeReviewBill = null;
+    document.getElementById('scan-bill-modal').classList.add('hidden');
+}
+
+function resetScanModalState() {
+    stopWebcam();
+    clearPendingScanImages();
+    setScanBanner('scan-info-banner', '');
+    setScanBanner('scan-error-banner', '');
+    setScanProgress(false);
+    document.getElementById('scan-submit-btn').classList.add('hidden');
+    document.getElementById('scan-preview-grid').classList.add('hidden');
+    document.getElementById('scan-preview-grid').innerHTML = '';
+}
+
+function clearPendingScanImages() {
+    pendingScanImages.forEach(entry => {
+        if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl);
+    });
+    pendingScanImages = [];
+}
+
+function setScanBanner(id, message, isHtml = false) {
+    const el = document.getElementById(id);
+    if (!message) {
+        el.classList.add('hidden');
+        el.innerHTML = '';
+        return;
+    }
+    if (isHtml) el.innerHTML = message;
+    else el.textContent = message;
+    el.classList.remove('hidden');
+}
+
+function setScanProgress(active, text = 'Reading your bill...') {
+    const el = document.getElementById('scan-progress');
+    document.getElementById('scan-progress-text').textContent = text;
+    el.classList.toggle('hidden', !active);
+    document.getElementById('scan-submit-btn').disabled = active;
+}
+
+async function handleTakePhotoClick() {
+    setScanBanner('scan-error-banner', '');
+    if (isMobileDevice()) {
+        document.getElementById('scan-camera-input').click();
+        return;
+    }
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setScanBanner('scan-error-banner', 'Camera is not available in this browser. Please use "Upload Image / PDF" instead.');
+        return;
+    }
+
+    try {
+        stopWebcam();
+        webcamStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        const video = document.getElementById('webcam-video');
+        video.srcObject = webcamStream;
+        video.classList.remove('hidden');
+        document.getElementById('webcam-canvas').classList.add('hidden');
+        document.getElementById('webcam-capture-btn').classList.remove('hidden');
+        document.getElementById('webcam-retake-btn').classList.add('hidden');
+        document.getElementById('webcam-capture-box').classList.remove('hidden');
+    } catch (err) {
+        const denied = err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError');
+        setScanBanner('scan-error-banner', denied
+            ? 'Camera permission was denied. Please allow camera access in your browser settings or use "Upload Image / PDF".'
+            : 'Could not access webcam. Please use "Upload Image / PDF" instead.');
+    }
+}
+
+function stopWebcam() {
+    if (webcamStream) {
+        webcamStream.getTracks().forEach(track => track.stop());
+        webcamStream = null;
+    }
+    const video = document.getElementById('webcam-video');
+    if (video) video.srcObject = null;
+    const box = document.getElementById('webcam-capture-box');
+    if (box) box.classList.add('hidden');
+}
+
+async function captureWebcamPhoto() {
+    const video = document.getElementById('webcam-video');
+    const canvas = document.getElementById('webcam-canvas');
+    if (!video.videoWidth || !video.videoHeight) return;
+
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext('2d').drawImage(video, 0, 0);
+
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+    if (!blob) return;
+
+    const compressed = await compressImageBlob(blob);
+    clearPendingScanImages();
+    pendingScanImages.push({
+        blob: compressed,
+        filename: 'camera_bill.jpg',
+        previewUrl: URL.createObjectURL(compressed)
+    });
+
+    stopWebcam();
+    renderScanPreviews();
+}
+
+function retakeWebcamPhoto() {
+    handleTakePhotoClick();
+}
+
+async function handleSelectedFiles(fileList, inputEl) {
+    const files = Array.from(fileList || []);
+    if (inputEl) inputEl.value = '';
+    if (!files.length) return;
+
+    setScanBanner('scan-error-banner', '');
+    setScanBanner('scan-info-banner', '');
+    clearPendingScanImages();
+
+    for (const file of files) {
+        if (file.size > MAX_SCAN_FILE_BYTES) {
+            setScanBanner('scan-error-banner', `"${file.name}" exceeds the 10 MB maximum file size.`);
+            return;
+        }
+    }
+
+    const pdfFiles = files.filter(f => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'));
+    const imageFiles = files.filter(f => f.type.startsWith('image/'));
+
+    if (pdfFiles.length > 0 && imageFiles.length > 0) {
+        setScanBanner('scan-error-banner', 'Please upload either a PDF or image files, not both at once.');
+        return;
+    }
+
+    try {
+        setScanProgress(true, 'Preparing bill images...');
+
+        if (pdfFiles.length > 0) {
+            const pdfFile = pdfFiles[0];
+            if (pdfFiles.length > 1) {
+                setScanBanner('scan-info-banner', 'Only the first PDF file was loaded (max 3 pages per scan).');
+            }
+            const { images, totalPages } = await renderPdfToImages(pdfFile);
+            images.forEach((blob, idx) => {
+                pendingScanImages.push({
+                    blob,
+                    filename: `page_${idx + 1}.jpg`,
+                    previewUrl: URL.createObjectURL(blob)
+                });
+            });
+            if (totalPages > 3) {
+                setScanBanner('scan-info-banner', `This PDF has ${totalPages} pages. Only the first 3 pages were prepared for scanning.`);
+            }
+        } else {
+            const limited = imageFiles.slice(0, 3);
+            if (imageFiles.length > 3) {
+                setScanBanner('scan-info-banner', 'Maximum 3 images per scan. Only the first 3 were selected.');
+            }
+            for (let i = 0; i < limited.length; i++) {
+                const compressed = await compressImageBlob(limited[i]);
+                pendingScanImages.push({
+                    blob: compressed,
+                    filename: `bill_${i + 1}.jpg`,
+                    previewUrl: URL.createObjectURL(compressed)
+                });
+            }
+        }
+
+        renderScanPreviews();
+    } catch (err) {
+        clearPendingScanImages();
+        setScanBanner('scan-error-banner', err.message || 'Could not process the selected file.');
+    } finally {
+        setScanProgress(false);
+    }
+}
+
+function renderScanPreviews() {
+    const grid = document.getElementById('scan-preview-grid');
+    const submitBtn = document.getElementById('scan-submit-btn');
+
+    if (!pendingScanImages.length) {
+        grid.classList.add('hidden');
+        grid.innerHTML = '';
+        submitBtn.classList.add('hidden');
+        return;
+    }
+
+    grid.innerHTML = pendingScanImages.map((img, idx) => `
+        <div class="scan-preview-item">
+            <img src="${img.previewUrl}" alt="Bill preview ${idx + 1}">
+            <span>Page ${idx + 1} (${Math.round(img.blob.size / 1024)} KB)</span>
+        </div>
+    `).join('');
+    grid.classList.remove('hidden');
+    submitBtn.classList.remove('hidden');
+}
+
+async function compressImageBlob(fileOrBlob) {
+    const bitmap = await loadImageForCanvas(fileOrBlob);
+    const maxSide = 2000;
+    let { width, height } = bitmap;
+
+    if (width > maxSide || height > maxSide) {
+        if (width >= height) {
+            height = Math.round((height / width) * maxSide);
+            width = maxSide;
+        } else {
+            width = Math.round((width / height) * maxSide);
+            height = maxSide;
+        }
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    if (typeof bitmap.close === 'function') bitmap.close();
+
+    let quality = 0.8;
+    let jpegBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+    while (jpegBlob && jpegBlob.size > 1.2 * 1024 * 1024 && quality > 0.5) {
+        quality -= 0.1;
+        jpegBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+    }
+    if (!jpegBlob) throw new Error('Failed to compress image.');
+    return jpegBlob;
+}
+
+function loadImageForCanvas(fileOrBlob) {
+    if (typeof createImageBitmap === 'function') {
+        return createImageBitmap(fileOrBlob);
+    }
+    return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(fileOrBlob);
+        const img = new Image();
+        img.onload = () => {
+            URL.revokeObjectURL(url);
+            resolve(img);
+        };
+        img.onerror = () => {
+            URL.revokeObjectURL(url);
+            reject(new Error('Unsupported or corrupted image file.'));
+        };
+        img.src = url;
+    });
+}
+
+function loadPdfJs() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    if (navigator.onLine === false) {
+        return Promise.reject(new Error('PDF rendering requires an internet connection to load the PDF viewer.'));
+    }
+    return new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = PDFJS_CDN_URL;
+        script.onload = () => {
+            if (!window.pdfjsLib) {
+                reject(new Error('Could not initialize PDF reader.'));
+                return;
+            }
+            window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_URL;
+            resolve(window.pdfjsLib);
+        };
+        script.onerror = () => reject(new Error('Failed to load PDF reader. Check your internet connection.'));
+        document.head.appendChild(script);
+    });
+}
+
+async function renderPdfToImages(pdfFile) {
+    const pdfjsLib = await loadPdfJs();
+    const arrayBuffer = await pdfFile.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+    const totalPages = pdf.numPages;
+    const pagesToRender = Math.min(totalPages, 3);
+    const images = [];
+
+    for (let pageNum = 1; pageNum <= pagesToRender; pageNum++) {
+        const page = await pdf.getPage(pageNum);
+        const baseViewport = page.getViewport({ scale: 1 });
+        const maxDim = Math.max(baseViewport.width, baseViewport.height);
+        const scale = Math.min(2, 2000 / maxDim);
+        const viewport = page.getViewport({ scale });
+
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(viewport.width);
+        canvas.height = Math.round(viewport.height);
+        await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.8));
+        if (blob) images.push(await compressImageBlob(blob));
+    }
+
+    if (!images.length) throw new Error('No pages could be rendered from this PDF.');
+    return { images, totalPages };
+}
+
+async function submitScan() {
+    if (!pendingScanImages.length) return;
+    setScanBanner('scan-error-banner', '');
+
+    if (navigator.onLine === false) {
+        setScanBanner('scan-error-banner', 'Bill scanning requires an internet connection. The rest of Billify still works offline.');
+        return;
+    }
+
+    const totalSize = pendingScanImages.reduce((sum, img) => sum + img.blob.size, 0);
+    if (totalSize > 3.9 * 1024 * 1024) {
+        setScanBanner('scan-error-banner', 'Compressed images are still over 4 MB total. Please upload fewer pages.');
+        return;
+    }
+
+    const formData = new FormData();
+    pendingScanImages.forEach(img => formData.append('images', img.blob, img.filename));
+
+    try {
+        setScanProgress(true, 'Reading your bill...');
+        const response = await fetch(OCR_SCAN_URL, { method: 'POST', body: formData });
+        const data = await response.json().catch(() => ({}));
+
+        if (!response.ok) {
+            throw new Error(data.error || `Scan failed (HTTP ${response.status}).`);
+        }
+
+        activeReviewBill = buildDraftFromOcr(data);
+        clearPendingScanImages();
+        showReviewStep();
+    } catch (err) {
+        const isNetworkError = err instanceof TypeError || /failed to fetch|networkerror/i.test(err.message || '');
+        setScanBanner('scan-error-banner', isNetworkError
+            ? 'Could not reach the scanning server. Scanning needs internet (and the local server running if on localhost), while the rest of Billify works offline.'
+            : (err.message || 'Could not scan this bill.'));
+    } finally {
+        setScanProgress(false);
+    }
+}
+
+function buildDraftFromOcr(ocrData) {
+    const matcher = window.BillifyMatcher;
+    const mappedItems = (Array.isArray(ocrData.items) ? ocrData.items : []).map((item, idx) => {
+        const match = matcher ? matcher.matchCatalogItem(item.name, items) : { matchedItem: null, score: 0, status: 'new' };
+        return {
+            rowId: `row_${Date.now()}_${idx}`,
+            name: String(item.name || ''),
+            qty: item.qty !== null && item.qty !== undefined ? Number(item.qty) : 1,
+            unitPrice: item.unitPrice !== null && item.unitPrice !== undefined ? Number(item.unitPrice) : 0,
+            lineTotal: item.lineTotal !== null && item.lineTotal !== undefined ? Number(item.lineTotal) : ((Number(item.qty) || 0) * (Number(item.unitPrice) || 0)),
+            confidence: typeof item.confidence === 'number' ? item.confidence : 0.5,
+            matchedItemId: match.matchedItem ? String(match.matchedItem._id) : null,
+            matchedName: match.matchedItem ? match.matchedItem.name : null,
+            matchScore: match.score || 0
+        };
+    });
+
+    return {
+        id: `scan_${Date.now()}`,
+        status: 'draft',
+        vendor: ocrData.vendor || '',
+        date: ocrData.date || new Date().toISOString().slice(0, 10),
+        currency: 'INR',
+        items: mappedItems,
+        subtotal: ocrData.subtotal !== null && ocrData.subtotal !== undefined ? Number(ocrData.subtotal) : null,
+        tax: ocrData.tax !== null && ocrData.tax !== undefined ? Number(ocrData.tax) : 0,
+        total: ocrData.total !== null && ocrData.total !== undefined ? Number(ocrData.total) : null,
+        handwritten: Boolean(ocrData.handwritten),
+        confidence: typeof ocrData.confidence === 'number' ? ocrData.confidence : 0.8,
+        warnings: Array.isArray(ocrData.warnings) ? ocrData.warnings : [],
+        updatedAt: new Date().toISOString()
+    };
+}
+
+function showReviewStep() {
+    if (!activeReviewBill) return;
+    document.getElementById('scan-modal-title').textContent = activeReviewBill.status === 'confirmed'
+        ? 'Edit Scanned Bill'
+        : 'Review Scanned Bill (Draft)';
+    document.getElementById('scan-upload-step').classList.add('hidden');
+    document.getElementById('scan-review-step').classList.remove('hidden');
+
+    document.getElementById('review-handwritten-banner').classList.toggle('hidden', !activeReviewBill.handwritten);
+
+    const warnings = (activeReviewBill.warnings || []).filter(w => !/handwritten/i.test(w));
+    if (warnings.length) {
+        const listHtml = `<strong>Please review:</strong><ul>${warnings.map(w => `<li>${escapeHtml(w)}</li>`).join('')}</ul>`;
+        setScanBanner('review-warnings-banner', listHtml, true);
+    } else {
+        setScanBanner('review-warnings-banner', '');
+    }
+
+    document.getElementById('review-vendor').value = activeReviewBill.vendor || '';
+    document.getElementById('review-date').value = activeReviewBill.date || '';
+
+    const computedSub = activeReviewBill.items.reduce((s, it) => s + (Number(it.lineTotal) || 0), 0);
+    document.getElementById('review-subtotal').value = (activeReviewBill.subtotal !== null ? activeReviewBill.subtotal : computedSub).toFixed(2);
+    document.getElementById('review-tax').value = (Number(activeReviewBill.tax) || 0).toFixed(2);
+    const computedTotal = (activeReviewBill.subtotal !== null ? activeReviewBill.subtotal : computedSub) + (Number(activeReviewBill.tax) || 0);
+    document.getElementById('review-total').value = (activeReviewBill.total !== null ? activeReviewBill.total : computedTotal).toFixed(2);
+
+    renderReviewItems();
+}
+
+function renderReviewItems() {
+    const tbody = document.getElementById('review-items-body');
+    const catalogOptions = items.map(cat => `<option value="${escapeHtml(String(cat._id))}">${escapeHtml(cat.name)} (₹${Number(cat.price).toFixed(2)})</option>`).join('');
+
+    tbody.innerHTML = activeReviewBill.items.map((item, idx) => {
+        const lowConf = item.confidence < 0.65;
+        const confClass = lowConf ? 'low-confidence' : '';
+        const isMatched = Boolean(item.matchedItemId);
+        const badgeText = isMatched ? `Matched: ${escapeHtml(item.matchedName || 'Catalog')}` : 'New item';
+
+        return `<tr data-index="${idx}">
+            <td><input type="text" class="review-item-name ${confClass}" value="${escapeHtml(item.name)}" placeholder="Item name"></td>
+            <td>
+                <div class="match-cell">
+                    <span class="match-badge ${isMatched ? 'matched' : 'new'}">${badgeText}</span>
+                    <select class="review-match-select" aria-label="Catalog match">
+                        <option value="">-- New item --</option>
+                        ${catalogOptions}
+                    </select>
+                    ${!isMatched ? `<button type="button" class="add-catalog-mini-btn" data-action="add-catalog">+ Add to my items</button>` : ''}
+                </div>
+            </td>
+            <td><input type="number" class="review-item-qty ${confClass}" min="0" step="any" value="${Number(item.qty) || 0}"></td>
+            <td><input type="number" class="review-item-price ${confClass}" min="0" step="0.01" value="${Number(item.unitPrice) || 0}"></td>
+            <td><input type="number" class="review-item-total ${confClass}" min="0" step="0.01" value="${Number(item.lineTotal) || 0}"></td>
+            <td class="text-center"><button type="button" class="btn-danger-icon" data-action="remove-row" title="Remove row">×</button></td>
+        </tr>`;
+    }).join('');
+
+    // Set selected value on each catalog dropdown
+    Array.from(tbody.querySelectorAll('tr')).forEach((tr, idx) => {
+        const select = tr.querySelector('.review-match-select');
+        if (select) select.value = activeReviewBill.items[idx].matchedItemId || '';
+    });
+}
+
+function addReviewRow() {
+    if (!activeReviewBill) return;
+    activeReviewBill.items.push({
+        rowId: `row_${Date.now()}`,
+        name: '',
+        qty: 1,
+        unitPrice: 0,
+        lineTotal: 0,
+        confidence: 1,
+        matchedItemId: null,
+        matchedName: null,
+        matchScore: 0
+    });
+    renderReviewItems();
+}
+
+function handleReviewTableInput(event) {
+    const tr = event.target.closest('tr');
+    if (!tr || !activeReviewBill) return;
+    const idx = Number(tr.dataset.index);
+    const item = activeReviewBill.items[idx];
+    if (!item) return;
+
+    if (event.target.classList.contains('review-item-name')) {
+        item.name = event.target.value;
+    } else if (event.target.classList.contains('review-item-qty') || event.target.classList.contains('review-item-price')) {
+        item.qty = Number(tr.querySelector('.review-item-qty').value) || 0;
+        item.unitPrice = Number(tr.querySelector('.review-item-price').value) || 0;
+        item.lineTotal = Math.round(item.qty * item.unitPrice * 100) / 100;
+        tr.querySelector('.review-item-total').value = item.lineTotal.toFixed(2);
+        recalcReviewTotalsFromItems();
+    } else if (event.target.classList.contains('review-item-total')) {
+        item.lineTotal = Number(event.target.value) || 0;
+        recalcReviewTotalsFromItems();
+    }
+}
+
+function handleReviewTableChange(event) {
+    if (!event.target.classList.contains('review-match-select') || !activeReviewBill) return;
+    const tr = event.target.closest('tr');
+    const idx = Number(tr.dataset.index);
+    const selectedId = event.target.value;
+    const catItem = items.find(c => String(c._id) === selectedId);
+
+    activeReviewBill.items[idx].matchedItemId = catItem ? String(catItem._id) : null;
+    activeReviewBill.items[idx].matchedName = catItem ? catItem.name : null;
+    renderReviewItems();
+}
+
+function handleReviewTableClick(event) {
+    const btn = event.target.closest('button[data-action]');
+    if (!btn || !activeReviewBill) return;
+    const tr = btn.closest('tr');
+    const idx = Number(tr.dataset.index);
+
+    if (btn.dataset.action === 'remove-row') {
+        activeReviewBill.items.splice(idx, 1);
+        renderReviewItems();
+        recalcReviewTotalsFromItems();
+    } else if (btn.dataset.action === 'add-catalog') {
+        const item = activeReviewBill.items[idx];
+        const cleanName = (item.name || '').trim();
+        if (!cleanName) {
+            alert('Please enter an item name before adding it to your catalog.');
+            return;
+        }
+        const newId = `scan_cat_${Date.now()}_${idx}`;
+        rememberLocalCatalogItem({ itemId: newId, name: cleanName, price: Number(item.unitPrice) || 0 });
+        totalItemsCountDisplay.textContent = `${items.length} Items`;
+        renderTable();
+        item.matchedItemId = newId;
+        item.matchedName = cleanName;
+        renderReviewItems();
+    }
+}
+
+function recalcReviewTotalsFromItems() {
+    if (!activeReviewBill) return;
+    const sub = activeReviewBill.items.reduce((sum, it) => sum + (Number(it.lineTotal) || 0), 0);
+    const tax = Number(document.getElementById('review-tax').value) || 0;
+    document.getElementById('review-subtotal').value = sub.toFixed(2);
+    document.getElementById('review-total').value = (sub + tax).toFixed(2);
+}
+
+function recalcReviewTotalsFromSummary() {
+    const sub = Number(document.getElementById('review-subtotal').value) || 0;
+    const tax = Number(document.getElementById('review-tax').value) || 0;
+    document.getElementById('review-total').value = (sub + tax).toFixed(2);
+}
+
+function saveReviewedBill(status) {
+    if (!activeReviewBill) return;
+    const vendor = document.getElementById('review-vendor').value.trim();
+    const date = document.getElementById('review-date').value;
+    const subtotal = Number(document.getElementById('review-subtotal').value) || 0;
+    const tax = Number(document.getElementById('review-tax').value) || 0;
+    const total = Number(document.getElementById('review-total').value) || 0;
+
+    if (status === 'confirmed' && activeReviewBill.items.length === 0) {
+        alert('Add at least one item before confirming this bill.');
+        return;
+    }
+
+    const saved = {
+        ...activeReviewBill,
+        status,
+        vendor: vendor || 'Unknown Vendor',
+        date: date || new Date().toISOString().slice(0, 10),
+        subtotal: Math.round(subtotal * 100) / 100,
+        tax: Math.round(tax * 100) / 100,
+        total: Math.round(total * 100) / 100,
+        updatedAt: new Date().toISOString(),
+        confirmedAt: status === 'confirmed' ? new Date().toISOString() : activeReviewBill.confirmedAt || null
+    };
+
+    const existingIdx = scannedBills.findIndex(b => b.id === saved.id);
+    if (existingIdx >= 0) scannedBills[existingIdx] = saved;
+    else scannedBills.unshift(saved);
+
+    if (!persistScannedBills()) return;
+
+    closeScanModal();
+    renderScannedBills();
+    switchView('scanned-view');
+}
+
+function renderScannedBills() {
+    const list = document.getElementById('scanned-bills-list');
+    const empty = document.getElementById('scanned-bills-empty');
+    const countEl = document.getElementById('scanned-count');
+    if (!list || !empty || !countEl) return;
+
+    countEl.textContent = `${scannedBills.length} ${scannedBills.length === 1 ? 'bill' : 'bills'}`;
+    empty.classList.toggle('hidden', scannedBills.length > 0);
+
+    list.innerHTML = scannedBills.map(bill => {
+        const preview = (bill.items || []).slice(0, 3).map(i => escapeHtml(i.name)).join(', ');
+        const extra = Math.max(0, (bill.items || []).length - 3);
+        const statusLabel = bill.status === 'confirmed' ? 'Confirmed' : 'Draft';
+        const statusClass = bill.status === 'confirmed' ? 'confirmed' : 'draft';
+
+        return `<article class="template-card">
+            <div class="template-card-top">
+                <span class="status-pill ${statusClass}">${statusLabel}</span>
+                <button type="button" class="template-delete" data-action="delete" data-id="${escapeHtml(bill.id)}" aria-label="Delete bill">×</button>
+            </div>
+            <h4>${escapeHtml(bill.vendor || 'Unknown Vendor')}</h4>
+            <p class="template-preview">${preview || 'No items'}${extra ? ` +${extra} more` : ''}</p>
+            <div class="template-card-meta">
+                <span>${escapeHtml(bill.date || '--')} · ${(bill.items || []).length} items</span>
+                <strong>₹${(Number(bill.total) || 0).toFixed(2)}</strong>
+            </div>
+            <div class="template-card-actions">
+                <button type="button" class="btn btn-primary" data-action="edit" data-id="${escapeHtml(bill.id)}">${bill.status === 'draft' ? 'Review & Confirm' : 'Edit'}</button>
+                <button type="button" class="btn btn-outline" data-action="print" data-id="${escapeHtml(bill.id)}">Print</button>
+                <button type="button" class="btn btn-outline" data-action="csv" data-id="${escapeHtml(bill.id)}">CSV</button>
+            </div>
+        </article>`;
+    }).join('');
+}
+
+function handleScannedBillsListClick(event) {
+    const btn = event.target.closest('button[data-action]');
+    if (!btn) return;
+    const bill = scannedBills.find(b => b.id === btn.dataset.id);
+    if (!bill) return;
+
+    const action = btn.dataset.action;
+    if (action === 'edit') {
+        openScanModal(bill);
+    } else if (action === 'delete') {
+        if (!confirm(`Delete scanned bill from "${bill.vendor || 'Unknown Vendor'}"?`)) return;
+        scannedBills = scannedBills.filter(b => b.id !== bill.id);
+        persistScannedBills();
+        renderScannedBills();
+    } else if (action === 'print') {
+        printScannedBill(bill);
+    } else if (action === 'csv') {
+        exportScannedBillCSV(bill);
+    }
+}
+
+function printScannedBill(bill) {
+    document.getElementById('print-month-title').textContent = `${bill.vendor || 'Scanned Bill'} · ${bill.date || ''} (${bill.status === 'confirmed' ? 'Confirmed' : 'Draft'})`;
+    const printBody = document.getElementById('print-body');
+    printBody.innerHTML = '';
+
+    (bill.items || []).forEach((line, index) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${index + 1}</td><td>${escapeHtml(line.name)}</td><td>₹${(Number(line.unitPrice) || 0).toFixed(2)}</td><td>${Number(line.qty) || 0}</td><td>₹${(Number(line.lineTotal) || 0).toFixed(2)}</td>`;
+        printBody.appendChild(tr);
+    });
+
+    document.getElementById('print-grand-total').textContent = `₹${(Number(bill.total) || 0).toFixed(2)}`;
+    window.print();
+}
+
+function exportScannedBillCSV(bill) {
+    let csv = 'Vendor,Date,Status,Item Name,Qty,Unit Price (INR),Line Total (INR)\n';
+    (bill.items || []).forEach(line => {
+        csv += `"${(bill.vendor || '').replace(/"/g, '""')}","${bill.date || ''}","${bill.status}","${(line.name || '').replace(/"/g, '""')}",${Number(line.qty) || 0},${(Number(line.unitPrice) || 0).toFixed(2)},${(Number(line.lineTotal) || 0).toFixed(2)}\n`;
+    });
+    csv += `,,,,,Subtotal:,${(Number(bill.subtotal) || 0).toFixed(2)}\n`;
+    csv += `,,,,,Tax/GST:,${(Number(bill.tax) || 0).toFixed(2)}\n`;
+    csv += `,,,,,Total:,${(Number(bill.total) || 0).toFixed(2)}\n`;
+
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const safeName = (bill.vendor || 'scanned_bill').replace(/[^a-z0-9_-]+/gi, '_');
+    link.download = `${safeName}_${bill.date || 'bill'}.csv`;
+    link.click();
+    URL.revokeObjectURL(link.href);
 }
 
 // Start

@@ -1,0 +1,27 @@
+{
+  "vendor": "Raju Laundry Works",
+  "date": "2026-12-06",
+  "currency": "INR",
+  "items": [
+    {
+      "name": "Ironed Shirt",
+      "qty": 10,
+      "unitPrice": "Rs. 50",
+      "lineTotal": 500,
+      "confidence": 0.55
+    },
+    {
+      "name": "Bulk Catering Order",
+      "qty": 1,
+      "unitPrice": "₹1,00,000",
+      "lineTotal": "1,00,000",
+      "confidence": 0.48
+    }
+  ],
+  "subtotal": null,
+  "tax": null,
+  "total": "1,00,500",
+  "handwritten": true,
+  "confidence": 0.52,
+  "warnings": ["Some digits were faint."]
+}

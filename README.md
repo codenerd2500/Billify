@@ -57,6 +57,35 @@
 4. **Launch the web application:**
    Open `index.html` in your favorite web browser, or serve it via Live Server.
 
+---
+
+## 📷 OCR Bill Scanning Setup
+
+Billify supports scanning printed or handwritten paper bills and PDFs (up to 10 MB; compressed in the browser before upload) using the Google Gemini API.
+
+### Local Setup (`.env`)
+1. Copy `.env.example` to `.env`:
+   ```bash
+   cp .env.example .env
+   ```
+2. Add your Google AI Studio / Gemini API key:
+   ```env
+   OCR_PROVIDER=gemini
+   GEMINI_API_KEY=your_gemini_api_key_here
+   GEMINI_MODEL=gemini-3.5-flash-lite
+   ```
+   *(For offline/no-key development, set `OCR_PROVIDER=mock`.)*
+
+### Vercel Deployment
+1. Go to your Vercel project → **Project Settings → Environment Variables**.
+2. Add `OCR_PROVIDER` (`gemini`) and `GEMINI_API_KEY` (and `MONGODB_URI` if using MongoDB).
+3. Redeploy the project.
+
+### Running Tests
+```bash
+npm test
+```
+
 
 ---
 

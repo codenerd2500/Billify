@@ -1,0 +1,27 @@
+{
+  "vendor": "Metro Kirana & General Store",
+  "date": "07/12/2026",
+  "currency": "INR",
+  "items": [
+    {
+      "name": "Basmati Rice 5kg",
+      "qty": 2,
+      "unitPrice": "Rs. 450",
+      "lineTotal": "₹900",
+      "confidence": 0.95
+    },
+    {
+      "name": "Toor Dal 1kg",
+      "qty": 3,
+      "unitPrice": 160,
+      "lineTotal": 480,
+      "confidence": 0.92
+    }
+  ],
+  "subtotal": "1,380.00",
+  "tax": 69,
+  "total": "₹1,449.00",
+  "handwritten": false,
+  "confidence": 0.93,
+  "warnings": []
+}

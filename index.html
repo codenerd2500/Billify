@@ -46,6 +46,7 @@
         <nav class="main-nav" aria-label="Main navigation">
             <button type="button" class="nav-link active" data-view="dashboard-view">Dashboard</button>
             <button type="button" class="nav-link" data-view="templates-view">Templates</button>
+            <button type="button" class="nav-link" data-view="scanned-view">Scanned Bills</button>
             <span class="nav-note">Manual billing lives in Templates</span>
         </nav>
 
@@ -107,11 +108,11 @@
                 <span><strong>Templates</strong><small>Create a manual bill or reuse a saved template</small></span>
                 <span class="dashboard-action-arrow">→</span>
             </button>
-            <div class="dashboard-action-card unavailable-action" aria-disabled="true" title="PDF billing is not available yet">
-                <span class="dashboard-action-icon pdf-icon">PDF</span>
-                <span><strong>Bill from PDF</strong><small>PDF billing is not available yet</small></span>
-                <span class="coming-soon">Coming soon</span>
-            </div>
+            <button type="button" class="dashboard-action-card" id="dashboard-scan-btn">
+                <span class="dashboard-action-icon scan-icon">OCR</span>
+                <span><strong>Scan a Bill</strong><small>Take a photo or upload a receipt/PDF to autofill</small></span>
+                <span class="dashboard-action-arrow">→</span>
+            </button>
         </section>
 
         <!-- Main Controls Panel -->
@@ -324,6 +325,35 @@
                 </div>
             </section>
         </main>
+
+        <!-- Scanned Bills View -->
+        <main id="scanned-view" class="app-view hidden">
+            <section class="templates-heading">
+                <div>
+                    <p class="eyebrow">OCR RECEIPT SCANNER</p>
+                    <h2>Scanned Bills</h2>
+                    <p>Scan paper receipts or PDFs, review extracted items, and save drafts or confirmed bills on this device.</p>
+                </div>
+                <button type="button" id="open-scan-modal-btn" class="btn btn-primary">+ Scan a Bill</button>
+            </section>
+
+            <section class="template-library">
+                <div class="section-title-row">
+                    <div>
+                        <h3>Saved Scanned Bills</h3>
+                        <p>Open any draft to finish editing, or print/export confirmed bills.</p>
+                    </div>
+                    <span id="scanned-count" class="template-count">0 bills</span>
+                </div>
+                <div id="scanned-bills-list" class="template-grid"></div>
+                <div id="scanned-bills-empty" class="template-empty">
+                    <div class="empty-template-icon">📷</div>
+                    <h3>No scanned bills yet</h3>
+                    <p>Take a photo or upload an image/PDF of a bill to create your first draft automatically.</p>
+                    <button type="button" class="btn btn-secondary" id="empty-scan-bill-btn">Scan your first bill</button>
+                </div>
+            </section>
+        </main>
     </div>
 
     <!-- Printable Invoice Container (Invisible on screen, styled for @media print) -->
@@ -374,6 +404,121 @@
         </div>
     </div>
 
+    <!-- Scan & Review Bill Modal -->
+    <div id="scan-bill-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="scan-modal-title">
+        <div class="modal-backdrop" id="scan-modal-backdrop"></div>
+        <div class="modal-content scan-modal-content">
+            <div class="modal-header">
+                <h3 id="scan-modal-title">Scan a Bill</h3>
+                <button type="button" id="scan-modal-close-btn" class="close-btn" aria-label="Close scan modal">&times;</button>
+            </div>
+
+            <!-- Step 1: Capture or Upload -->
+            <div id="scan-upload-step">
+                <p class="scan-helper-text">Upload a printed or handwritten bill (JPEG, PNG, WEBP, or PDF — max 10 MB). Images are compressed in your browser before scanning.</p>
+
+                <div class="scan-source-buttons">
+                    <button type="button" id="scan-take-photo-btn" class="btn btn-secondary scan-source-btn">
+                        📷 Take Photo
+                    </button>
+                    <button type="button" id="scan-upload-file-btn" class="btn btn-primary scan-source-btn">
+                        📄 Upload Image / PDF
+                    </button>
+                </div>
+
+                <input type="file" id="scan-camera-input" accept="image/*" capture="environment" class="hidden">
+                <input type="file" id="scan-file-input" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf" multiple class="hidden">
+
+                <!-- Desktop Webcam Capture Box -->
+                <div id="webcam-capture-box" class="webcam-box hidden">
+                    <video id="webcam-video" autoplay playsinline muted></video>
+                    <canvas id="webcam-canvas" class="hidden"></canvas>
+                    <div class="webcam-actions">
+                        <button type="button" id="webcam-capture-btn" class="btn btn-primary">Capture Photo</button>
+                        <button type="button" id="webcam-retake-btn" class="btn btn-secondary hidden">Retake</button>
+                        <button type="button" id="webcam-close-btn" class="btn btn-outline">Cancel Camera</button>
+                    </div>
+                </div>
+
+                <!-- Preview & Progress -->
+                <div id="scan-preview-grid" class="scan-preview-grid hidden"></div>
+                <div id="scan-info-banner" class="scan-banner scan-info hidden"></div>
+                <div id="scan-error-banner" class="scan-banner scan-error hidden"></div>
+                <div id="scan-progress" class="scan-progress hidden">
+                    <span class="scan-spinner" aria-hidden="true"></span>
+                    <span id="scan-progress-text">Reading your bill...</span>
+                </div>
+
+                <div class="modal-actions">
+                    <button type="button" id="scan-cancel-btn" class="btn btn-outline">Cancel</button>
+                    <button type="button" id="scan-submit-btn" class="btn btn-primary hidden">Scan Bill</button>
+                </div>
+            </div>
+
+            <!-- Step 2: Review & Edit -->
+            <div id="scan-review-step" class="hidden">
+                <div id="review-handwritten-banner" class="scan-banner scan-warning hidden">
+                    ✍️ <strong>Handwritten bill detected</strong> — please double check all items and amounts.
+                </div>
+                <div id="review-warnings-banner" class="scan-banner scan-warning hidden"></div>
+
+                <div class="review-meta-grid">
+                    <div class="input-group">
+                        <label for="review-vendor">Vendor / Store</label>
+                        <input type="text" id="review-vendor" placeholder="Store or vendor name">
+                    </div>
+                    <div class="input-group">
+                        <label for="review-date">Bill Date</label>
+                        <input type="date" id="review-date">
+                    </div>
+                </div>
+
+                <div class="review-items-header">
+                    <h4>Extracted Items</h4>
+                    <button type="button" id="review-add-row-btn" class="btn btn-secondary btn-sm">+ Add Row</button>
+                </div>
+
+                <div class="billing-table-wrapper review-table-wrap">
+                    <table class="review-table">
+                        <thead>
+                            <tr>
+                                <th>Item Name</th>
+                                <th>Catalog Match</th>
+                                <th>Qty</th>
+                                <th>Unit Price (₹)</th>
+                                <th class="text-right">Line Total (₹)</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody id="review-items-body"></tbody>
+                    </table>
+                </div>
+
+                <div class="review-totals-grid">
+                    <div class="input-group">
+                        <label for="review-subtotal">Subtotal (₹)</label>
+                        <input type="number" id="review-subtotal" step="0.01" min="0" placeholder="0.00">
+                    </div>
+                    <div class="input-group">
+                        <label for="review-tax">Tax / GST (₹)</label>
+                        <input type="number" id="review-tax" step="0.01" min="0" placeholder="0.00">
+                    </div>
+                    <div class="input-group">
+                        <label for="review-total">Grand Total (₹)</label>
+                        <input type="number" id="review-total" step="0.01" min="0" placeholder="0.00">
+                    </div>
+                </div>
+
+                <div class="modal-actions review-actions">
+                    <button type="button" id="review-discard-btn" class="btn btn-outline">Discard</button>
+                    <button type="button" id="review-save-draft-btn" class="btn btn-secondary">Save as Draft</button>
+                    <button type="button" id="review-confirm-btn" class="btn btn-primary">Confirm Bill</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="matcher.js"></script>
     <script src="script.js"></script>
 </body>
 
