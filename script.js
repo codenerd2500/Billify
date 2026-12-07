@@ -1,6 +1,12 @@
 const API_URL = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
     ? 'http://localhost:3000'
     : '/api';
+const OCR_SCAN_URL = (window.location.protocol === 'file:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+    ? 'http://localhost:3000/api/ocr/scan'
+    : '/api/ocr/scan';
+const MAX_SCAN_FILE_BYTES = 10 * 1024 * 1024; // 10 MB user-facing limit
+const PDFJS_CDN_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+const PDFJS_WORKER_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 
 // App State
 let isServerConnected = false;
@@ -21,6 +27,12 @@ let editorPeriod = null;
 let billingEntries = {};
 let selectedBillingMonth = 0;
 let selectedBillingDay = 1;
+let scannedBills = loadScannedBills();
+let pendingScanImages = [];
+let activeReviewBill = null;
+let scanSelectedMonth = 0;
+let scanSelectedDay = 1;
+let webcamStream = null;
 
 // DOM Elements
 const serverStatus = document.getElementById('server-status');
@@ -71,6 +83,9 @@ async function init() {
     await fetchItems();
     migrateCatalogToSavedTemplate();
     setupLocalDataControls();
+    setupScanListeners();
+    renderScannedBills();
+    renderDashboardOverview();
     renderTable();
     updateMetrics();
 }
@@ -642,7 +657,7 @@ function setupLocalDataControls() {
 }
 
 function exportLocalData() {
-    const backup = { version: 1, exportedAt: new Date().toISOString(), catalog: items, templates: savedTemplates };
+    const backup = { version: 1, exportedAt: new Date().toISOString(), catalog: items, templates: savedTemplates, scannedBills };
     const blobUrl = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }));
     const link = document.createElement('a');
     link.href = blobUrl;
@@ -662,9 +677,15 @@ async function importLocalData(event) {
         if (!confirm('Replace the catalog and saved templates on this device with this backup?')) return;
         items = backup.catalog.map((item, index) => ({ _id: String(item._id || item.itemId || `local_${index}`), name: String(item.name || ''), price: Number(item.price) || 0 })).filter(item => item.name);
         savedTemplates = backup.templates;
+        if (Array.isArray(backup.scannedBills)) {
+            scannedBills = backup.scannedBills;
+            persistScannedBills();
+        }
         saveLocalCatalog();
         persistTemplates();
         renderTemplateLibrary();
+        renderScannedBills();
+        renderDashboardOverview();
         alert('Local catalog and templates restored.');
     } catch (error) {
         alert(error.message || 'Could not read that backup file.');
@@ -675,9 +696,18 @@ async function importLocalData(event) {
 
 function populateMonthOptions() {
     const names = Array.from({ length: 12 }, (_, index) => new Date(2024, index, 1).toLocaleString('en-US', { month: 'long' }));
-    billingStartMonthInput.innerHTML = names.map((name, index) => `<option value="${index + 1}">${name}</option>`).join('');
+    const optionsHtml = names.map((name, index) => `<option value="${index + 1}">${name}</option>`).join('');
+    billingStartMonthInput.innerHTML = optionsHtml;
     billingStartMonthInput.value = String(new Date().getMonth() + 1);
     billingStartYearInput.value = String(new Date().getFullYear());
+
+    const scanStartMonth = document.getElementById('scan-start-month');
+    const scanStartYear = document.getElementById('scan-start-year');
+    if (scanStartMonth && scanStartYear) {
+        scanStartMonth.innerHTML = optionsHtml;
+        scanStartMonth.value = String(new Date().getMonth() + 1);
+        scanStartYear.value = String(new Date().getFullYear());
+    }
 }
 
 function getBillingMonths(period = editorPeriod) {
@@ -780,6 +810,10 @@ function switchView(viewId) {
     document.querySelectorAll('.nav-link').forEach(button => button.classList.toggle('active', button.dataset.view === viewId));
     if (viewId === 'templates-view') {
         showTemplateLibrary();
+    } else if (viewId === 'scanned-view') {
+        renderScannedBills();
+    } else if (viewId === 'dashboard-view') {
+        renderDashboardOverview();
     }
 }
 
@@ -918,6 +952,7 @@ function handleTemplateListClick(event) {
         savedTemplates = savedTemplates.filter(entry => entry.id !== template.id);
         persistTemplates();
         renderTemplateLibrary();
+        renderDashboardOverview();
     } else {
         openTemplate(template, button.dataset.action === 'edit');
     }
@@ -955,6 +990,7 @@ function saveTemplate() {
     document.getElementById('template-editor-title').textContent = 'Edit template';
     document.getElementById('save-template-btn').textContent = 'Save changes';
     renderTemplateLibrary();
+    renderDashboardOverview();
     alert(`“${name}” saved. You can reopen it anytime from Templates.`);
 }
 
@@ -1086,6 +1122,1046 @@ function escapeHtml(str) {
     return str.replace(/[&<>'"]/g, 
         tag => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[tag] || tag)
     );
+}
+
+// --- OCR Bill Scanning & Scanned Bills ---
+
+function loadScannedBills() {
+    try {
+        const raw = JSON.parse(localStorage.getItem('billify_scanned_bills') || '[]');
+        return Array.isArray(raw) ? raw : [];
+    } catch (err) {
+        return [];
+    }
+}
+
+function persistScannedBills() {
+    try {
+        localStorage.setItem('billify_scanned_bills', JSON.stringify(scannedBills));
+        return true;
+    } catch (err) {
+        const isQuota = err && (err.name === 'QuotaExceededError' || err.code === 22);
+        alert(isQuota
+            ? 'Browser storage is full. Please delete old scanned bills or export a backup first.'
+            : 'Could not save scanned bills to local storage.');
+        return false;
+    }
+}
+
+function setupScanListeners() {
+    document.getElementById('dashboard-scan-btn').addEventListener('click', () => openScanModal());
+    document.getElementById('header-scan-btn').addEventListener('click', () => openScanModal());
+    document.getElementById('open-scan-modal-btn').addEventListener('click', () => openScanModal());
+    document.getElementById('empty-scan-bill-btn').addEventListener('click', () => openScanModal());
+    document.getElementById('dash-view-scanned-btn').addEventListener('click', () => switchView('scanned-view'));
+    document.getElementById('dash-view-templates-btn').addEventListener('click', () => switchView('templates-view'));
+    document.getElementById('dash-recent-scanned').addEventListener('click', handleDashRecentScannedClick);
+    document.getElementById('dash-recent-templates').addEventListener('click', handleDashRecentTemplatesClick);
+    document.getElementById('scan-modal-close-btn').addEventListener('click', closeScanModal);
+    document.getElementById('scan-modal-backdrop').addEventListener('click', closeScanModal);
+    document.getElementById('scan-cancel-btn').addEventListener('click', closeScanModal);
+    document.getElementById('review-discard-btn').addEventListener('click', closeScanModal);
+
+    document.getElementById('scan-take-photo-btn').addEventListener('click', handleTakePhotoClick);
+    document.getElementById('scan-upload-file-btn').addEventListener('click', () => {
+        stopWebcam();
+        document.getElementById('scan-file-input').click();
+    });
+    document.getElementById('scan-camera-input').addEventListener('change', (e) => handleSelectedFiles(e.target.files, e.target));
+    document.getElementById('scan-file-input').addEventListener('change', (e) => handleSelectedFiles(e.target.files, e.target));
+
+    document.getElementById('webcam-capture-btn').addEventListener('click', captureWebcamPhoto);
+    document.getElementById('webcam-retake-btn').addEventListener('click', retakeWebcamPhoto);
+    document.getElementById('webcam-close-btn').addEventListener('click', stopWebcam);
+    document.getElementById('scan-submit-btn').addEventListener('click', submitScan);
+
+    document.getElementById('review-add-row-btn').addEventListener('click', addReviewRow);
+    document.getElementById('scan-generate-days-btn').addEventListener('click', generateScanDays);
+    document.getElementById('scan-entry-month').addEventListener('change', changeScanMonth);
+    document.getElementById('scan-entry-day').addEventListener('change', changeScanDay);
+    document.getElementById('review-items-body').addEventListener('input', handleReviewTableInput);
+    document.getElementById('review-items-body').addEventListener('change', handleReviewTableChange);
+    document.getElementById('review-items-body').addEventListener('click', handleReviewTableClick);
+    document.getElementById('review-tax').addEventListener('input', recalcReviewTotalsFromSummary);
+    document.getElementById('review-subtotal').addEventListener('input', recalcReviewTotalsFromSummary);
+    document.getElementById('review-print-btn').addEventListener('click', () => {
+        if (activeReviewBill) printScannedBill(buildSavedScannedBillSnapshot(activeReviewBill.status || 'draft'));
+    });
+    document.getElementById('review-export-btn').addEventListener('click', () => {
+        if (activeReviewBill) exportScannedBillCSV(buildSavedScannedBillSnapshot(activeReviewBill.status || 'draft'));
+    });
+    document.getElementById('review-save-draft-btn').addEventListener('click', () => saveReviewedBill('draft'));
+    document.getElementById('review-confirm-btn').addEventListener('click', () => saveReviewedBill('confirmed'));
+
+    document.getElementById('scanned-bills-list').addEventListener('click', handleScannedBillsListClick);
+}
+
+function isMobileDevice() {
+    return window.matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+}
+
+function openScanModal(existingBill = null) {
+    resetScanModalState();
+    document.getElementById('scan-bill-modal').classList.remove('hidden');
+
+    if (existingBill) {
+        activeReviewBill = JSON.parse(JSON.stringify(existingBill));
+        showReviewStep();
+    } else {
+        document.getElementById('scan-modal-title').textContent = 'Scan a Bill';
+        document.getElementById('scan-upload-step').classList.remove('hidden');
+        document.getElementById('scan-review-step').classList.add('hidden');
+    }
+}
+
+function closeScanModal() {
+    stopWebcam();
+    clearPendingScanImages();
+    activeReviewBill = null;
+    document.getElementById('scan-bill-modal').classList.add('hidden');
+}
+
+function resetScanModalState() {
+    stopWebcam();
+    clearPendingScanImages();
+    setScanBanner('scan-info-banner', '');
+    setScanBanner('scan-error-banner', '');
+    setScanProgress(false);
+    document.getElementById('scan-submit-btn').classList.add('hidden');
+    document.getElementById('scan-preview-grid').classList.add('hidden');
+    document.getElementById('scan-preview-grid').innerHTML = '';
+}
+
+function clearPendingScanImages() {
+    pendingScanImages.forEach(entry => {
+        if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl);
+    });
+    pendingScanImages = [];
+}
+
+function setScanBanner(id, message, isHtml = false) {
+    const el = document.getElementById(id);
+    if (!message) {
+        el.classList.add('hidden');
+        el.innerHTML = '';
+        return;
+    }
+    if (isHtml) el.innerHTML = message;
+    else el.textContent = message;
+    el.classList.remove('hidden');
+}
+
+function setScanProgress(active, text = 'Reading your bill...') {
+    const el = document.getElementById('scan-progress');
+    document.getElementById('scan-progress-text').textContent = text;
+    el.classList.toggle('hidden', !active);
+    document.getElementById('scan-submit-btn').disabled = active;
+}
+
+async function handleTakePhotoClick() {
+    setScanBanner('scan-error-banner', '');
+    if (isMobileDevice()) {
+        document.getElementById('scan-camera-input').click();
+        return;
+    }
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setScanBanner('scan-error-banner', 'Camera is not available in this browser. Please use "Upload Image / PDF" instead.');
+        return;
+    }
+
+    try {
+        stopWebcam();
+        webcamStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        const video = document.getElementById('webcam-video');
+        video.srcObject = webcamStream;
+        video.classList.remove('hidden');
+        document.getElementById('webcam-canvas').classList.add('hidden');
+        document.getElementById('webcam-capture-btn').classList.remove('hidden');
+        document.getElementById('webcam-retake-btn').classList.add('hidden');
+        document.getElementById('webcam-capture-box').classList.remove('hidden');
+    } catch (err) {
+        const denied = err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError');
+        setScanBanner('scan-error-banner', denied
+            ? 'Camera permission was denied. Please allow camera access in your browser settings or use "Upload Image / PDF".'
+            : 'Could not access webcam. Please use "Upload Image / PDF" instead.');
+    }
+}
+
+function stopWebcam() {
+    if (webcamStream) {
+        webcamStream.getTracks().forEach(track => track.stop());
+        webcamStream = null;
+    }
+    const video = document.getElementById('webcam-video');
+    if (video) video.srcObject = null;
+    const box = document.getElementById('webcam-capture-box');
+    if (box) box.classList.add('hidden');
+}
+
+async function captureWebcamPhoto() {
+    const video = document.getElementById('webcam-video');
+    const canvas = document.getElementById('webcam-canvas');
+    if (!video.videoWidth || !video.videoHeight) return;
+
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext('2d').drawImage(video, 0, 0);
+
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+    if (!blob) return;
+
+    const compressed = await compressImageBlob(blob);
+    clearPendingScanImages();
+    pendingScanImages.push({
+        blob: compressed,
+        filename: 'camera_bill.jpg',
+        previewUrl: URL.createObjectURL(compressed)
+    });
+
+    stopWebcam();
+    renderScanPreviews();
+}
+
+function retakeWebcamPhoto() {
+    handleTakePhotoClick();
+}
+
+async function handleSelectedFiles(fileList, inputEl) {
+    const files = Array.from(fileList || []);
+    if (inputEl) inputEl.value = '';
+    if (!files.length) return;
+
+    setScanBanner('scan-error-banner', '');
+    setScanBanner('scan-info-banner', '');
+    clearPendingScanImages();
+
+    for (const file of files) {
+        if (file.size > MAX_SCAN_FILE_BYTES) {
+            setScanBanner('scan-error-banner', `"${file.name}" exceeds the 10 MB maximum file size.`);
+            return;
+        }
+    }
+
+    const pdfFiles = files.filter(f => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'));
+    const imageFiles = files.filter(f => f.type.startsWith('image/'));
+
+    if (pdfFiles.length > 0 && imageFiles.length > 0) {
+        setScanBanner('scan-error-banner', 'Please upload either a PDF or image files, not both at once.');
+        return;
+    }
+
+    try {
+        setScanProgress(true, 'Preparing bill images...');
+
+        if (pdfFiles.length > 0) {
+            const pdfFile = pdfFiles[0];
+            if (pdfFiles.length > 1) {
+                setScanBanner('scan-info-banner', 'Only the first PDF file was loaded (max 3 pages per scan).');
+            }
+            const { images, totalPages } = await renderPdfToImages(pdfFile);
+            images.forEach((blob, idx) => {
+                pendingScanImages.push({
+                    blob,
+                    filename: `page_${idx + 1}.jpg`,
+                    previewUrl: URL.createObjectURL(blob)
+                });
+            });
+            if (totalPages > 3) {
+                setScanBanner('scan-info-banner', `This PDF has ${totalPages} pages. Only the first 3 pages were prepared for scanning.`);
+            }
+        } else {
+            const limited = imageFiles.slice(0, 3);
+            if (imageFiles.length > 3) {
+                setScanBanner('scan-info-banner', 'Maximum 3 images per scan. Only the first 3 were selected.');
+            }
+            for (let i = 0; i < limited.length; i++) {
+                const compressed = await compressImageBlob(limited[i]);
+                pendingScanImages.push({
+                    blob: compressed,
+                    filename: `bill_${i + 1}.jpg`,
+                    previewUrl: URL.createObjectURL(compressed)
+                });
+            }
+        }
+
+        renderScanPreviews();
+    } catch (err) {
+        clearPendingScanImages();
+        setScanBanner('scan-error-banner', err.message || 'Could not process the selected file.');
+    } finally {
+        setScanProgress(false);
+    }
+}
+
+function renderScanPreviews() {
+    const grid = document.getElementById('scan-preview-grid');
+    const submitBtn = document.getElementById('scan-submit-btn');
+
+    if (!pendingScanImages.length) {
+        grid.classList.add('hidden');
+        grid.innerHTML = '';
+        submitBtn.classList.add('hidden');
+        return;
+    }
+
+    grid.innerHTML = pendingScanImages.map((img, idx) => `
+        <div class="scan-preview-item">
+            <img src="${img.previewUrl}" alt="Bill preview ${idx + 1}">
+            <span>Page ${idx + 1} (${Math.round(img.blob.size / 1024)} KB)</span>
+        </div>
+    `).join('');
+    grid.classList.remove('hidden');
+    submitBtn.classList.remove('hidden');
+}
+
+async function compressImageBlob(fileOrBlob) {
+    const bitmap = await loadImageForCanvas(fileOrBlob);
+    const maxSide = 2000;
+    let { width, height } = bitmap;
+
+    if (width > maxSide || height > maxSide) {
+        if (width >= height) {
+            height = Math.round((height / width) * maxSide);
+            width = maxSide;
+        } else {
+            width = Math.round((width / height) * maxSide);
+            height = maxSide;
+        }
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    if (typeof bitmap.close === 'function') bitmap.close();
+
+    let quality = 0.8;
+    let jpegBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+    while (jpegBlob && jpegBlob.size > 1.2 * 1024 * 1024 && quality > 0.5) {
+        quality -= 0.1;
+        jpegBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+    }
+    if (!jpegBlob) throw new Error('Failed to compress image.');
+    return jpegBlob;
+}
+
+function loadImageForCanvas(fileOrBlob) {
+    if (typeof createImageBitmap === 'function') {
+        return createImageBitmap(fileOrBlob);
+    }
+    return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(fileOrBlob);
+        const img = new Image();
+        img.onload = () => {
+            URL.revokeObjectURL(url);
+            resolve(img);
+        };
+        img.onerror = () => {
+            URL.revokeObjectURL(url);
+            reject(new Error('Unsupported or corrupted image file.'));
+        };
+        img.src = url;
+    });
+}
+
+function loadPdfJs() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    if (navigator.onLine === false) {
+        return Promise.reject(new Error('PDF rendering requires an internet connection to load the PDF viewer.'));
+    }
+    return new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = PDFJS_CDN_URL;
+        script.onload = () => {
+            if (!window.pdfjsLib) {
+                reject(new Error('Could not initialize PDF reader.'));
+                return;
+            }
+            window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_URL;
+            resolve(window.pdfjsLib);
+        };
+        script.onerror = () => reject(new Error('Failed to load PDF reader. Check your internet connection.'));
+        document.head.appendChild(script);
+    });
+}
+
+async function renderPdfToImages(pdfFile) {
+    const pdfjsLib = await loadPdfJs();
+    const arrayBuffer = await pdfFile.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+    const totalPages = pdf.numPages;
+    const pagesToRender = Math.min(totalPages, 3);
+    const images = [];
+
+    for (let pageNum = 1; pageNum <= pagesToRender; pageNum++) {
+        const page = await pdf.getPage(pageNum);
+        const baseViewport = page.getViewport({ scale: 1 });
+        const maxDim = Math.max(baseViewport.width, baseViewport.height);
+        const scale = Math.min(2, 2000 / maxDim);
+        const viewport = page.getViewport({ scale });
+
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(viewport.width);
+        canvas.height = Math.round(viewport.height);
+        await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.8));
+        if (blob) images.push(await compressImageBlob(blob));
+    }
+
+    if (!images.length) throw new Error('No pages could be rendered from this PDF.');
+    return { images, totalPages };
+}
+
+async function submitScan() {
+    if (!pendingScanImages.length) return;
+    setScanBanner('scan-error-banner', '');
+
+    if (navigator.onLine === false) {
+        setScanBanner('scan-error-banner', 'Bill scanning requires an internet connection. The rest of Billify still works offline.');
+        return;
+    }
+
+    const totalSize = pendingScanImages.reduce((sum, img) => sum + img.blob.size, 0);
+    if (totalSize > 3.9 * 1024 * 1024) {
+        setScanBanner('scan-error-banner', 'Compressed images are still over 4 MB total. Please upload fewer pages.');
+        return;
+    }
+
+    const formData = new FormData();
+    pendingScanImages.forEach(img => formData.append('images', img.blob, img.filename));
+
+    try {
+        setScanProgress(true, 'Reading your bill...');
+        const response = await fetch(OCR_SCAN_URL, { method: 'POST', body: formData });
+        const data = await response.json().catch(() => ({}));
+
+        if (!response.ok) {
+            throw new Error(data.error || `Scan failed (HTTP ${response.status}).`);
+        }
+
+        activeReviewBill = buildDraftFromOcr(data);
+        clearPendingScanImages();
+        showReviewStep();
+    } catch (err) {
+        const isNetworkError = err instanceof TypeError || /failed to fetch|networkerror/i.test(err.message || '');
+        setScanBanner('scan-error-banner', isNetworkError
+            ? 'Could not reach the scanning server. Scanning needs internet (and the local server running if on localhost), while the rest of Billify works offline.'
+            : (err.message || 'Could not scan this bill.'));
+    } finally {
+        setScanProgress(false);
+    }
+}
+
+function buildDraftFromOcr(ocrData) {
+    const matcher = window.BillifyMatcher;
+    const billDate = ocrData.date || new Date().toISOString().slice(0, 10);
+    const [yStr, mStr, dStr] = billDate.split('-');
+    const startYear = Number(yStr) || new Date().getFullYear();
+    const startMonth = Number(mStr) || (new Date().getMonth() + 1);
+    const startDay = Number(dStr) || 1;
+    const period = { monthCount: 1, startMonth, startYear };
+    const dateKey = `${startYear}-${String(startMonth).padStart(2, '0')}-${String(startDay).padStart(2, '0')}`;
+    const dayQuantities = {};
+
+    const mappedItems = (Array.isArray(ocrData.items) ? ocrData.items : []).map((item, idx) => {
+        const match = matcher ? matcher.matchCatalogItem(item.name, items) : { matchedItem: null, score: 0, status: 'new' };
+        const rowId = `row_${Date.now()}_${idx}`;
+        const qty = item.qty !== null && item.qty !== undefined ? Number(item.qty) : 1;
+        const unitPrice = item.unitPrice !== null && item.unitPrice !== undefined ? Number(item.unitPrice) : 0;
+        dayQuantities[rowId] = qty;
+        return {
+            rowId,
+            name: String(item.name || ''),
+            qty,
+            unitPrice,
+            lineTotal: item.lineTotal !== null && item.lineTotal !== undefined ? Number(item.lineTotal) : (qty * unitPrice),
+            confidence: typeof item.confidence === 'number' ? item.confidence : 0.5,
+            matchedItemId: match.matchedItem ? String(match.matchedItem._id) : null,
+            matchedName: match.matchedItem ? match.matchedItem.name : null,
+            matchScore: match.score || 0
+        };
+    });
+
+    return {
+        id: `scan_${Date.now()}`,
+        status: 'draft',
+        vendor: ocrData.vendor || '',
+        date: billDate,
+        currency: 'INR',
+        period,
+        entries: { [dateKey]: dayQuantities },
+        items: mappedItems,
+        subtotal: ocrData.subtotal !== null && ocrData.subtotal !== undefined ? Number(ocrData.subtotal) : null,
+        tax: ocrData.tax !== null && ocrData.tax !== undefined ? Number(ocrData.tax) : 0,
+        total: ocrData.total !== null && ocrData.total !== undefined ? Number(ocrData.total) : null,
+        handwritten: Boolean(ocrData.handwritten),
+        confidence: typeof ocrData.confidence === 'number' ? ocrData.confidence : 0.8,
+        warnings: Array.isArray(ocrData.warnings) ? ocrData.warnings : [],
+        updatedAt: new Date().toISOString()
+    };
+}
+
+function ensureScannedBillPeriod(bill) {
+    if (!bill.entries || typeof bill.entries !== 'object') bill.entries = {};
+    if (!bill.period) {
+        const refDate = bill.date || new Date().toISOString().slice(0, 10);
+        const [yStr, mStr, dStr] = refDate.split('-');
+        const startYear = Number(yStr) || new Date().getFullYear();
+        const startMonth = Number(mStr) || (new Date().getMonth() + 1);
+        const startDay = Number(dStr) || 1;
+        bill.period = { monthCount: 1, startMonth, startYear };
+        const dateKey = `${startYear}-${String(startMonth).padStart(2, '0')}-${String(startDay).padStart(2, '0')}`;
+        if (!Object.keys(bill.entries).length) {
+            bill.entries[dateKey] = Object.fromEntries((bill.items || []).map(it => [String(it.rowId), Number(it.qty) || 0]));
+        }
+    }
+    (bill.items || []).forEach((it, idx) => {
+        if (!it.rowId) it.rowId = `row_${Date.now()}_${idx}`;
+    });
+}
+
+function getSelectedScanMonth() {
+    if (!activeReviewBill || !activeReviewBill.period) return null;
+    return getBillingMonths(activeReviewBill.period)[scanSelectedMonth];
+}
+
+function getActiveScanDateKey() {
+    const month = getSelectedScanMonth();
+    if (!month) return null;
+    return `${month.year}-${String(month.month).padStart(2, '0')}-${String(scanSelectedDay).padStart(2, '0')}`;
+}
+
+function renderScanDateSelectors() {
+    if (!activeReviewBill || !activeReviewBill.period) return;
+    const months = getBillingMonths(activeReviewBill.period);
+    const monthSel = document.getElementById('scan-entry-month');
+    const daySel = document.getElementById('scan-entry-day');
+    scanSelectedMonth = Math.min(scanSelectedMonth, Math.max(0, months.length - 1));
+    monthSel.innerHTML = months.map((m, idx) => `<option value="${idx}">${m.name} ${m.year}</option>`).join('');
+    monthSel.value = String(scanSelectedMonth);
+
+    const month = getSelectedScanMonth();
+    if (!month) return;
+    daySel.innerHTML = Array.from({ length: month.days }, (_, idx) => `<option value="${idx + 1}">Day ${idx + 1}</option>`).join('');
+    scanSelectedDay = Math.min(Math.max(1, scanSelectedDay), month.days);
+    daySel.value = String(scanSelectedDay);
+
+    document.getElementById('scan-period-summary').textContent = `${months.length} ${months.length === 1 ? 'month' : 'months'} · ${months.reduce((s, v) => s + v.days, 0)} daily entry days`;
+    document.getElementById('scan-entry-date').textContent = `${month.name} ${scanSelectedDay}, ${month.year}`;
+}
+
+function generateScanDays() {
+    if (!activeReviewBill) return;
+    const monthCount = Math.floor(Number(document.getElementById('scan-month-count').value));
+    const startMonth = Number(document.getElementById('scan-start-month').value);
+    const startYear = Math.floor(Number(document.getElementById('scan-start-year').value));
+    if (!Number.isInteger(monthCount) || monthCount < 1 || monthCount > 36 || !Number.isInteger(startYear) || startYear < 1900 || startYear > 9999) {
+        alert('Enter a valid month count (1–36) and year.');
+        return;
+    }
+    activeReviewBill.period = { monthCount, startMonth, startYear };
+    scanSelectedMonth = 0;
+    scanSelectedDay = 1;
+    renderScanDateSelectors();
+    renderReviewItems();
+    recalcReviewTotalsFromItems();
+}
+
+function changeScanMonth() {
+    scanSelectedMonth = Number(document.getElementById('scan-entry-month').value);
+    scanSelectedDay = 1;
+    renderScanDateSelectors();
+    renderReviewItems();
+}
+
+function changeScanDay() {
+    scanSelectedDay = Number(document.getElementById('scan-entry-day').value);
+    renderScanDateSelectors();
+    renderReviewItems();
+}
+
+function showReviewStep() {
+    if (!activeReviewBill) return;
+    ensureScannedBillPeriod(activeReviewBill);
+
+    document.getElementById('scan-modal-title').textContent = activeReviewBill.status === 'confirmed'
+        ? 'Edit Scanned Bill'
+        : 'Review Scanned Bill (Draft)';
+    document.getElementById('scan-upload-step').classList.add('hidden');
+    document.getElementById('scan-review-step').classList.remove('hidden');
+
+    document.getElementById('review-handwritten-banner').classList.toggle('hidden', !activeReviewBill.handwritten);
+
+    const warnings = (activeReviewBill.warnings || []).filter(w => !/handwritten/i.test(w));
+    if (warnings.length) {
+        const listHtml = `<strong>Please review:</strong><ul>${warnings.map(w => `<li>${escapeHtml(w)}</li>`).join('')}</ul>`;
+        setScanBanner('review-warnings-banner', listHtml, true);
+    } else {
+        setScanBanner('review-warnings-banner', '');
+    }
+
+    document.getElementById('review-vendor').value = activeReviewBill.vendor || '';
+    document.getElementById('review-date').value = activeReviewBill.date || '';
+
+    document.getElementById('scan-month-count').value = String(activeReviewBill.period.monthCount);
+    document.getElementById('scan-start-month').value = String(activeReviewBill.period.startMonth);
+    document.getElementById('scan-start-year').value = String(activeReviewBill.period.startYear);
+
+    // Jump to the bill's date inside the period if present
+    const [, , dStr] = String(activeReviewBill.date || '').split('-');
+    scanSelectedMonth = 0;
+    scanSelectedDay = Number(dStr) || 1;
+    renderScanDateSelectors();
+
+    const periodSub = computeScanPeriodSubtotal();
+    const initialSub = activeReviewBill.subtotal !== null ? activeReviewBill.subtotal : periodSub;
+    document.getElementById('review-subtotal').value = initialSub.toFixed(2);
+    document.getElementById('review-tax').value = (Number(activeReviewBill.tax) || 0).toFixed(2);
+    const initialTotal = activeReviewBill.total !== null ? activeReviewBill.total : (initialSub + (Number(activeReviewBill.tax) || 0));
+    document.getElementById('review-total').value = initialTotal.toFixed(2);
+
+    renderReviewItems();
+}
+
+function renderReviewItems() {
+    const tbody = document.getElementById('review-items-body');
+    const catalogOptions = items.map(cat => `<option value="${escapeHtml(String(cat._id))}">${escapeHtml(cat.name)} (₹${Number(cat.price).toFixed(2)})</option>`).join('');
+    const dateKey = getActiveScanDateKey() || '';
+    const dayEntries = (activeReviewBill.entries && activeReviewBill.entries[dateKey]) || {};
+
+    tbody.innerHTML = activeReviewBill.items.map((item, idx) => {
+        const lowConf = item.confidence < 0.65;
+        const confClass = lowConf ? 'low-confidence' : '';
+        const isMatched = Boolean(item.matchedItemId);
+        const dayQty = Number(dayEntries[String(item.rowId)]) || 0;
+        const daySubtotal = Math.round(dayQty * (Number(item.unitPrice) || 0) * 100) / 100;
+
+        const catalogRow = isMatched
+            ? `<div class="item-catalog-row">
+                    <span class="match-badge matched">✓ In catalog: ${escapeHtml(item.matchedName || 'Saved')}</span>
+                    <button type="button" class="text-link-btn" data-action="unlink-catalog">Unlink</button>
+               </div>`
+            : `<div class="item-catalog-row">
+                    <span class="match-badge new">New item</span>
+                    <button type="button" class="text-link-btn" data-action="add-catalog">+ Save to catalog</button>
+                    ${items.length ? `<select class="review-match-select" aria-label="Link to existing catalog item"><option value="">Link existing…</option>${catalogOptions}</select>` : ''}
+               </div>`;
+
+        return `<tr data-index="${idx}">
+            <td class="col-review-item">
+                <input type="text" class="review-item-name ${confClass}" value="${escapeHtml(item.name)}" placeholder="Item name">
+                ${catalogRow}
+            </td>
+            <td class="col-review-price"><input type="number" class="review-item-price ${confClass}" min="0" step="0.01" value="${Number(item.unitPrice) || 0}"></td>
+            <td class="col-review-qty"><input type="number" class="review-item-qty ${confClass}" min="0" step="any" value="${dayQty}"></td>
+            <td class="col-review-total"><input type="number" class="review-item-total ${confClass}" min="0" step="0.01" value="${daySubtotal.toFixed(2)}"></td>
+            <td class="col-review-action text-center"><button type="button" class="btn-danger-icon" data-action="remove-row" title="Remove row">×</button></td>
+        </tr>`;
+    }).join('');
+}
+
+function addReviewRow() {
+    if (!activeReviewBill) return;
+    const rowId = `row_${Date.now()}`;
+    const dateKey = getActiveScanDateKey();
+    if (dateKey) {
+        if (!activeReviewBill.entries[dateKey]) activeReviewBill.entries[dateKey] = {};
+        activeReviewBill.entries[dateKey][rowId] = 1;
+    }
+    activeReviewBill.items.push({
+        rowId,
+        name: '',
+        qty: 1,
+        unitPrice: 0,
+        lineTotal: 0,
+        confidence: 1,
+        matchedItemId: null,
+        matchedName: null,
+        matchScore: 0
+    });
+    renderReviewItems();
+    recalcReviewTotalsFromItems();
+}
+
+function handleReviewTableInput(event) {
+    const tr = event.target.closest('tr');
+    if (!tr || !activeReviewBill) return;
+    const idx = Number(tr.dataset.index);
+    const item = activeReviewBill.items[idx];
+    if (!item) return;
+
+    const dateKey = getActiveScanDateKey();
+
+    if (event.target.classList.contains('review-item-name')) {
+        item.name = event.target.value;
+    } else if (event.target.classList.contains('review-item-qty') || event.target.classList.contains('review-item-price')) {
+        const qty = Number(tr.querySelector('.review-item-qty').value) || 0;
+        const unitPrice = Number(tr.querySelector('.review-item-price').value) || 0;
+        item.unitPrice = unitPrice;
+        if (dateKey) {
+            if (!activeReviewBill.entries[dateKey]) activeReviewBill.entries[dateKey] = {};
+            activeReviewBill.entries[dateKey][String(item.rowId)] = qty;
+        }
+        const dayTotal = Math.round(qty * unitPrice * 100) / 100;
+        tr.querySelector('.review-item-total').value = dayTotal.toFixed(2);
+        recalcReviewTotalsFromItems();
+    } else if (event.target.classList.contains('review-item-total')) {
+        const lineTotal = Number(event.target.value) || 0;
+        const qty = Number(tr.querySelector('.review-item-qty').value) || 0;
+        if (qty > 0) {
+            item.unitPrice = Math.round((lineTotal / qty) * 100) / 100;
+            tr.querySelector('.review-item-price').value = item.unitPrice;
+        }
+        recalcReviewTotalsFromItems();
+    }
+}
+
+function handleReviewTableChange(event) {
+    if (!event.target.classList.contains('review-match-select') || !activeReviewBill) return;
+    const tr = event.target.closest('tr');
+    const idx = Number(tr.dataset.index);
+    const selectedId = event.target.value;
+    const catItem = items.find(c => String(c._id) === selectedId);
+
+    activeReviewBill.items[idx].matchedItemId = catItem ? String(catItem._id) : null;
+    activeReviewBill.items[idx].matchedName = catItem ? catItem.name : null;
+    renderReviewItems();
+}
+
+function handleReviewTableClick(event) {
+    const btn = event.target.closest('button[data-action]');
+    if (!btn || !activeReviewBill) return;
+    const tr = btn.closest('tr');
+    const idx = Number(tr.dataset.index);
+
+    if (btn.dataset.action === 'remove-row') {
+        activeReviewBill.items.splice(idx, 1);
+        renderReviewItems();
+        recalcReviewTotalsFromItems();
+    } else if (btn.dataset.action === 'unlink-catalog') {
+        activeReviewBill.items[idx].matchedItemId = null;
+        activeReviewBill.items[idx].matchedName = null;
+        renderReviewItems();
+    } else if (btn.dataset.action === 'add-catalog') {
+        const item = activeReviewBill.items[idx];
+        const cleanName = (item.name || '').trim();
+        if (!cleanName) {
+            alert('Please enter an item name before adding it to your catalog.');
+            return;
+        }
+        const newId = `scan_cat_${Date.now()}_${idx}`;
+        rememberLocalCatalogItem({ itemId: newId, name: cleanName, price: Number(item.unitPrice) || 0 });
+        totalItemsCountDisplay.textContent = `${items.length} Items`;
+        renderTable();
+        item.matchedItemId = newId;
+        item.matchedName = cleanName;
+        renderReviewItems();
+        renderDashboardOverview();
+    }
+}
+
+function getAggregatedScannedLines(bill) {
+    if (!bill.period || !bill.entries || !Object.keys(bill.entries).length) {
+        return (bill.items || []).map(it => ({
+            ...it,
+            qty: Number(it.qty) || 0,
+            unitPrice: Number(it.unitPrice) || 0,
+            lineTotal: Number(it.lineTotal) || ((Number(it.qty) || 0) * (Number(it.unitPrice) || 0))
+        }));
+    }
+    const entries = getEntriesForPeriod(bill.period, bill.entries);
+    const qtyByRow = {};
+    Object.values(entries).forEach(dayMap => {
+        Object.entries(dayMap || {}).forEach(([rowId, qty]) => {
+            qtyByRow[rowId] = (qtyByRow[rowId] || 0) + (Number(qty) || 0);
+        });
+    });
+    return (bill.items || []).map(it => {
+        const qty = qtyByRow[String(it.rowId)] || 0;
+        const unitPrice = Number(it.unitPrice) || 0;
+        return {
+            ...it,
+            qty,
+            unitPrice,
+            lineTotal: Math.round(qty * unitPrice * 100) / 100
+        };
+    });
+}
+
+function computeScanPeriodSubtotal() {
+    if (!activeReviewBill) return 0;
+    return getAggregatedScannedLines(activeReviewBill).reduce((sum, it) => sum + (Number(it.lineTotal) || 0), 0);
+}
+
+function recalcReviewTotalsFromItems() {
+    if (!activeReviewBill) return;
+    const sub = computeScanPeriodSubtotal();
+    const tax = Number(document.getElementById('review-tax').value) || 0;
+    document.getElementById('review-subtotal').value = sub.toFixed(2);
+    document.getElementById('review-total').value = (sub + tax).toFixed(2);
+}
+
+function recalcReviewTotalsFromSummary() {
+    const sub = Number(document.getElementById('review-subtotal').value) || 0;
+    const tax = Number(document.getElementById('review-tax').value) || 0;
+    document.getElementById('review-total').value = (sub + tax).toFixed(2);
+}
+
+function buildSavedScannedBillSnapshot(status) {
+    const vendor = document.getElementById('review-vendor').value.trim();
+    const date = document.getElementById('review-date').value;
+    const subtotal = Number(document.getElementById('review-subtotal').value) || 0;
+    const tax = Number(document.getElementById('review-tax').value) || 0;
+    const total = Number(document.getElementById('review-total').value) || 0;
+    const filteredEntries = activeReviewBill.period ? getEntriesForPeriod(activeReviewBill.period, activeReviewBill.entries || {}) : {};
+    const aggregatedItems = getAggregatedScannedLines({ ...activeReviewBill, entries: filteredEntries });
+
+    return {
+        ...activeReviewBill,
+        status,
+        vendor: vendor || 'Unknown Vendor',
+        date: date || new Date().toISOString().slice(0, 10),
+        entries: filteredEntries,
+        items: aggregatedItems,
+        subtotal: Math.round(subtotal * 100) / 100,
+        tax: Math.round(tax * 100) / 100,
+        total: Math.round(total * 100) / 100,
+        updatedAt: new Date().toISOString(),
+        confirmedAt: status === 'confirmed' ? new Date().toISOString() : activeReviewBill.confirmedAt || null
+    };
+}
+
+function saveReviewedBill(status) {
+    if (!activeReviewBill) return;
+    if (status === 'confirmed' && activeReviewBill.items.length === 0) {
+        alert('Add at least one item before confirming this bill.');
+        return;
+    }
+
+    const saved = buildSavedScannedBillSnapshot(status);
+
+    const existingIdx = scannedBills.findIndex(b => b.id === saved.id);
+    if (existingIdx >= 0) scannedBills[existingIdx] = saved;
+    else scannedBills.unshift(saved);
+
+    if (!persistScannedBills()) return;
+
+    closeScanModal();
+    renderScannedBills();
+    renderDashboardOverview();
+    switchView('scanned-view');
+}
+
+function renderScannedBills() {
+    const list = document.getElementById('scanned-bills-list');
+    const empty = document.getElementById('scanned-bills-empty');
+    const countEl = document.getElementById('scanned-count');
+    if (!list || !empty || !countEl) return;
+
+    countEl.textContent = `${scannedBills.length} ${scannedBills.length === 1 ? 'bill' : 'bills'}`;
+    empty.classList.toggle('hidden', scannedBills.length > 0);
+
+    list.innerHTML = scannedBills.map(bill => {
+        const preview = (bill.items || []).slice(0, 3).map(i => escapeHtml(i.name)).join(', ');
+        const extra = Math.max(0, (bill.items || []).length - 3);
+        const statusLabel = bill.status === 'confirmed' ? 'Confirmed' : 'Draft';
+        const statusClass = bill.status === 'confirmed' ? 'confirmed' : 'draft';
+
+        return `<article class="template-card">
+            <div class="template-card-top">
+                <span class="status-pill ${statusClass}">${statusLabel}</span>
+                <button type="button" class="template-delete" data-action="delete" data-id="${escapeHtml(bill.id)}" aria-label="Delete bill">×</button>
+            </div>
+            <h4>${escapeHtml(bill.vendor || 'Unknown Vendor')}</h4>
+            <p class="template-preview">${preview || 'No items'}${extra ? ` +${extra} more` : ''}</p>
+            <div class="template-card-meta">
+                <span>${escapeHtml(bill.date || '--')} · ${(bill.items || []).length} items</span>
+                <strong>₹${(Number(bill.total) || 0).toFixed(2)}</strong>
+            </div>
+            <div class="template-card-actions">
+                <button type="button" class="btn btn-primary" data-action="edit" data-id="${escapeHtml(bill.id)}">${bill.status === 'draft' ? 'Review & Confirm' : 'Edit'}</button>
+                <button type="button" class="btn btn-outline" data-action="print" data-id="${escapeHtml(bill.id)}">Print</button>
+                <button type="button" class="btn btn-outline" data-action="csv" data-id="${escapeHtml(bill.id)}">CSV</button>
+            </div>
+        </article>`;
+    }).join('');
+}
+
+function handleScannedBillsListClick(event) {
+    const btn = event.target.closest('button[data-action]');
+    if (!btn) return;
+    const bill = scannedBills.find(b => b.id === btn.dataset.id);
+    if (!bill) return;
+
+    const action = btn.dataset.action;
+    if (action === 'edit') {
+        openScanModal(bill);
+    } else if (action === 'delete') {
+        if (!confirm(`Delete scanned bill from "${bill.vendor || 'Unknown Vendor'}"?`)) return;
+        scannedBills = scannedBills.filter(b => b.id !== bill.id);
+        persistScannedBills();
+        renderScannedBills();
+        renderDashboardOverview();
+    } else if (action === 'print') {
+        printScannedBill(bill);
+    } else if (action === 'csv') {
+        exportScannedBillCSV(bill);
+    }
+}
+
+function printScannedBill(bill) {
+    const lines = getAggregatedScannedLines(bill).filter(line => Number(line.qty) > 0 || Number(line.lineTotal) !== 0);
+    const months = bill.period ? getBillingMonths(bill.period) : [];
+    const periodLabel = months.length
+        ? `${months[0].name} ${months[0].year}${months.length > 1 ? ` – ${months[months.length - 1].name} ${months[months.length - 1].year}` : ''}`
+        : (bill.date || '');
+    document.getElementById('print-month-title').textContent = `${bill.vendor || 'Scanned Bill'} · ${periodLabel} (${bill.status === 'confirmed' ? 'Confirmed' : 'Draft'})`;
+    const printBody = document.getElementById('print-body');
+    printBody.innerHTML = '';
+
+    lines.forEach((line, index) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${index + 1}</td><td>${escapeHtml(line.name)}</td><td>₹${(Number(line.unitPrice) || 0).toFixed(2)}</td><td>${Number(line.qty) || 0}</td><td>₹${(Number(line.lineTotal) || 0).toFixed(2)}</td>`;
+        printBody.appendChild(tr);
+    });
+
+    document.getElementById('print-grand-total').textContent = `₹${(Number(bill.total) || 0).toFixed(2)}`;
+    window.print();
+}
+
+function renderDashboardOverview() {
+    const confirmedBills = scannedBills.filter(b => b.status === 'confirmed');
+    const draftBills = scannedBills.filter(b => b.status !== 'confirmed');
+    const confirmedTotal = confirmedBills.reduce((sum, b) => sum + (Number(b.total) || 0), 0);
+
+    const totalEl = document.getElementById('dash-scanned-total');
+    const subEl = document.getElementById('dash-scanned-sub');
+    const tplEl = document.getElementById('dash-templates-count');
+    const catEl = document.getElementById('dash-catalog-count');
+
+    if (totalEl) totalEl.textContent = `₹${confirmedTotal.toFixed(2)}`;
+    if (subEl) subEl.textContent = `${confirmedBills.length} confirmed · ${draftBills.length} ${draftBills.length === 1 ? 'draft' : 'drafts'}`;
+    if (tplEl) tplEl.textContent = String(savedTemplates.length);
+    if (catEl) catEl.textContent = String(items.length);
+
+    const recentScannedEl = document.getElementById('dash-recent-scanned');
+    if (recentScannedEl) {
+        const recent = scannedBills.slice(0, 4);
+        if (!recent.length) {
+            recentScannedEl.innerHTML = `<div class="recent-empty">
+                <p>No bills scanned yet. Snap a receipt or upload a PDF to extract items automatically.</p>
+                <button type="button" class="btn btn-secondary btn-sm" data-dash-action="new-scan">+ Scan first bill</button>
+            </div>`;
+        } else {
+            recentScannedEl.innerHTML = recent.map(bill => {
+                const isConf = bill.status === 'confirmed';
+                return `<button type="button" class="recent-item-row" data-bill-id="${escapeHtml(bill.id)}">
+                    <div class="recent-item-main">
+                        <strong>${escapeHtml(bill.vendor || 'Unknown Vendor')}</strong>
+                        <small>${escapeHtml(bill.date || '--')} · ${(bill.items || []).length} items</small>
+                    </div>
+                    <div class="recent-item-right">
+                        <span class="status-pill ${isConf ? 'confirmed' : 'draft'}">${isConf ? 'Confirmed' : 'Draft'}</span>
+                        <span class="recent-amount">₹${(Number(bill.total) || 0).toFixed(2)}</span>
+                    </div>
+                </button>`;
+            }).join('');
+        }
+    }
+
+    const recentTemplatesEl = document.getElementById('dash-recent-templates');
+    if (recentTemplatesEl) {
+        const recentTpls = savedTemplates.slice(0, 4);
+        if (!recentTpls.length) {
+            recentTemplatesEl.innerHTML = `<div class="recent-empty">
+                <p>No saved templates yet. Create a manual rate sheet or daily billing template.</p>
+                <button type="button" class="btn btn-secondary btn-sm" data-dash-action="new-template">+ Create template</button>
+            </div>`;
+        } else {
+            recentTemplatesEl.innerHTML = recentTpls.map(tpl => {
+                const lines = getAggregatedTemplateLines(tpl);
+                const total = lines.reduce((sum, l) => sum + Number(l.subtotal || 0), 0);
+                return `<button type="button" class="recent-item-row" data-template-id="${escapeHtml(tpl.id)}">
+                    <div class="recent-item-main">
+                        <strong>${escapeHtml(tpl.name)}</strong>
+                        <small>${lines.length} ${lines.length === 1 ? 'item' : 'items'}</small>
+                    </div>
+                    <div class="recent-item-right">
+                        <span class="recent-amount">₹${total.toFixed(2)}</span>
+                    </div>
+                </button>`;
+            }).join('');
+        }
+    }
+}
+
+function handleDashRecentScannedClick(event) {
+    const newBtn = event.target.closest('button[data-dash-action="new-scan"]');
+    if (newBtn) {
+        openScanModal();
+        return;
+    }
+    const row = event.target.closest('button[data-bill-id]');
+    if (!row) return;
+    const bill = scannedBills.find(b => b.id === row.dataset.billId);
+    if (bill) openScanModal(bill);
+}
+
+function handleDashRecentTemplatesClick(event) {
+    const newBtn = event.target.closest('button[data-dash-action="new-template"]');
+    if (newBtn) {
+        switchView('templates-view');
+        createTemplate();
+        return;
+    }
+    const row = event.target.closest('button[data-template-id]');
+    if (!row) return;
+    const tpl = savedTemplates.find(t => t.id === row.dataset.templateId);
+    if (tpl) {
+        switchView('templates-view');
+        openTemplate(tpl, true);
+    }
+}
+
+function exportScannedBillCSV(bill) {
+    let csv = 'Vendor,Date,Status,Item Name,Qty,Unit Price (INR),Line Total (INR)\n';
+    const months = bill.period ? getBillingMonths(bill.period) : [];
+
+    if (months.length && bill.entries && Object.keys(bill.entries).length) {
+        months.forEach(month => {
+            for (let day = 1; day <= month.days; day++) {
+                const dateKey = `${month.year}-${String(month.month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                const dayMap = bill.entries[dateKey] || {};
+                (bill.items || []).forEach(line => {
+                    const qty = Number(dayMap[String(line.rowId)]) || 0;
+                    if (!qty) return;
+                    const unitPrice = Number(line.unitPrice) || 0;
+                    const lineTotal = qty * unitPrice;
+                    csv += `"${(bill.vendor || '').replace(/"/g, '""')}","${month.name} ${day}, ${month.year}","${bill.status}","${(line.name || '').replace(/"/g, '""')}",${qty},${unitPrice.toFixed(2)},${lineTotal.toFixed(2)}\n`;
+                });
+            }
+        });
+    } else {
+        (bill.items || []).forEach(line => {
+            csv += `"${(bill.vendor || '').replace(/"/g, '""')}","${bill.date || ''}","${bill.status}","${(line.name || '').replace(/"/g, '""')}",${Number(line.qty) || 0},${(Number(line.unitPrice) || 0).toFixed(2)},${(Number(line.lineTotal) || 0).toFixed(2)}\n`;
+        });
+    }
+
+    csv += `,,,,,Subtotal:,${(Number(bill.subtotal) || 0).toFixed(2)}\n`;
+    csv += `,,,,,Tax/GST:,${(Number(bill.tax) || 0).toFixed(2)}\n`;
+    csv += `,,,,,Total:,${(Number(bill.total) || 0).toFixed(2)}\n`;
+
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const safeName = (bill.vendor || 'scanned_bill').replace(/[^a-z0-9_-]+/gi, '_');
+    link.download = `${safeName}_${bill.date || 'bill'}.csv`;
+    link.click();
+    URL.revokeObjectURL(link.href);
 }
 
 // Start

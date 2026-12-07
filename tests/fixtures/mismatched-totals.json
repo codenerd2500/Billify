@@ -1,0 +1,27 @@
+{
+  "vendor": "Annapurna Sweets",
+  "date": "2026-12-05",
+  "currency": "INR",
+  "items": [
+    {
+      "name": "Kaju Katli 500g",
+      "qty": 2,
+      "unitPrice": 400,
+      "lineTotal": 900,
+      "confidence": 0.88
+    },
+    {
+      "name": "Samosa",
+      "qty": 5,
+      "unitPrice": 20,
+      "lineTotal": 100,
+      "confidence": 0.91
+    }
+  ],
+  "subtotal": 950,
+  "tax": 47.5,
+  "total": 1200,
+  "handwritten": false,
+  "confidence": 0.85,
+  "warnings": []
+}

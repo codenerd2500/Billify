@@ -1,200 +1,23 @@
-const express = require('express');
-const mongoose = require('mongoose');
-const cors = require('cors');
-const bodyParser = require('body-parser');
+const { createApp } = require('./lib/app');
+const { connectDB } = require('./lib/db');
 
-const app = express();
+// Load local .env if present (Node 20.12+ built-in; no extra dependency needed)
+if (typeof process.loadEnvFile === 'function') {
+    try {
+        process.loadEnvFile();
+    } catch (err) {
+        if (err.code !== 'ENOENT') throw err;
+    }
+}
+
 const PORT = process.env.PORT || 3000;
+const app = createApp({ requireMongoUri: false, mountLegacyRootRoutes: true });
 
-// Middleware
-app.use(cors());
-app.use(bodyParser.json());
-
-// MongoDB Connection (uses process.env.MONGODB_URI if provided, or fallback to local DB)
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/bill_maker_db';
-
-mongoose.connect(MONGODB_URI)
+connectDB({ requireUri: false })
     .then(() => {
         console.log('Connected to MongoDB');
     })
     .catch(err => console.error('MongoDB connection error:', err));
-
-// Schemas
-const itemSchema = new mongoose.Schema({
-    name: String,
-    price: Number,
-});
-
-// Using String for itemId so both MongoDB ObjectIds and custom/offline string IDs validate cleanly
-const dailyRecordSchema = new mongoose.Schema({
-    monthId: String, // e.g., "August-2026"
-    day: Number,
-    quantities: [{
-        itemId: { type: String, required: true },
-        qty: Number
-    }]
-});
-
-const Item = mongoose.model('Item', itemSchema);
-const DailyRecord = mongoose.model('DailyRecord', dailyRecordSchema);
-
-// --- Routes ---
-
-app.get('/items', async (req, res) => {
-    try {
-        const items = await Item.find({});
-        res.json(items);
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
-
-app.get('/api/items', async (req, res) => {
-    try {
-        const items = await Item.find({});
-        res.json(items);
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
-
-app.post('/items', async (req, res) => {
-    try {
-        const { name, price } = req.body;
-        const newItem = new Item({ name, price });
-        await newItem.save();
-        res.json(newItem);
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
-
-app.post('/api/items', async (req, res) => {
-    try {
-        const { name, price } = req.body;
-        const newItem = new Item({ name, price });
-        await newItem.save();
-        res.json(newItem);
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
-
-app.delete('/items/:id', async (req, res) => {
-    try {
-        const { id } = req.params;
-        await Item.findByIdAndDelete(id);
-        res.json({ message: 'Item deleted successfully', id });
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
-
-app.delete('/api/items/:id', async (req, res) => {
-    try {
-        const { id } = req.params;
-        await Item.findByIdAndDelete(id);
-        res.json({ message: 'Item deleted successfully', id });
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
-
-app.get('/record/:monthId/:day', async (req, res) => {
-    try {
-        const { monthId, day } = req.params;
-        const record = await DailyRecord.findOne({ monthId, day: Number(day) });
-        res.json(record ? record.quantities : []);
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
-
-app.get('/api/record/:monthId/:day', async (req, res) => {
-    try {
-        const { monthId, day } = req.params;
-        const record = await DailyRecord.findOne({ monthId, day: Number(day) });
-        res.json(record ? record.quantities : []);
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
-
-app.post('/record', async (req, res) => {
-    try {
-        const { monthId, day, quantities } = req.body;
-        const dayNum = Number(day);
-
-        let record = await DailyRecord.findOne({ monthId, day: dayNum });
-        if (record) {
-            record.quantities = quantities;
-            await record.save();
-        } else {
-            record = new DailyRecord({ monthId, day: dayNum, quantities });
-            await record.save();
-        }
-        res.json({ message: 'Saved successfully', record });
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
-
-app.post('/api/record', async (req, res) => {
-    try {
-        const { monthId, day, quantities } = req.body;
-        const dayNum = Number(day);
-
-        let record = await DailyRecord.findOne({ monthId, day: dayNum });
-        if (record) {
-            record.quantities = quantities;
-            await record.save();
-        } else {
-            record = new DailyRecord({ monthId, day: dayNum, quantities });
-            await record.save();
-        }
-        res.json({ message: 'Saved successfully', record });
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
-
-app.get('/summary/:monthId', async (req, res) => {
-    try {
-        const { monthId } = req.params;
-        const summary = await DailyRecord.aggregate([
-            { $match: { monthId: monthId } },
-            { $unwind: "$quantities" },
-            {
-                $group: {
-                    _id: "$quantities.itemId",
-                    totalQty: { $sum: "$quantities.qty" }
-                }
-            }
-        ]);
-        res.json(summary);
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
-
-app.get('/api/summary/:monthId', async (req, res) => {
-    try {
-        const { monthId } = req.params;
-        const summary = await DailyRecord.aggregate([
-            { $match: { monthId: monthId } },
-            { $unwind: "$quantities" },
-            {
-                $group: {
-                    _id: "$quantities.itemId",
-                    totalQty: { $sum: "$quantities.qty" }
-                }
-            }
-        ]);
-        res.json(summary);
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
-});
 
 app.listen(PORT, () => {
     console.log(`Server running on http://localhost:${PORT}`);
