@@ -2,7 +2,7 @@
 
 > A glassmorphic web application for daily quantity tracking, reusable manual bill templates, and AI-powered OCR receipt/bill scanning.
 
-![Billify PRO Interface](https://img.shields.io/badge/UI/UX-Glassmorphism_Dark-6366f1) ![Backend](https://img.shields.io/badge/Backend-Node.js_Express_5-10b981) ![Database](https://img.shields.io/badge/Database-MongoDB_Mongoose-06b6d4) ![OCR](https://img.shields.io/badge/OCR-Google_Gemini_API-8b5cf6) ![Deployment](https://img.shields.io/badge/Deployment-Vercel_Serverless-black)
+![Billify PRO Interface](https://img.shields.io/badge/UI/UX-Glassmorphism_Dark-6366f1) ![Backend](https://img.shields.io/badge/Backend-Node.js_Express_5-10b981) ![Database](https://img.shields.io/badge/Database-MongoDB_Mongoose-06b6d4) ![OCR](https://img.shields.io/badge/OCR-Gemini_+_Tesseract_Fallback-8b5cf6) ![Deployment](https://img.shields.io/badge/Deployment-Vercel_Serverless-black)
 
 ---
 
@@ -11,7 +11,7 @@
 - 🎨 **Modern Glassmorphic UI/UX**: Built with `Plus Jakarta Sans` & `JetBrains Mono`, ambient glow lighting, and translucent glass surfaces.
 - 📷 **OCR Bill Scanning (Printed, Handwritten & PDF)**:
   - Take a photo (mobile camera or desktop webcam) or upload images/PDFs up to **10 MB** (automatically compressed/rendered in the browser before upload).
-  - Extracts vendor, date, line items, tax/GST, and totals via **Google Gemini API** (`gemini-3.5-flash-lite`), with a swappable provider adapter (`gemini | mock | ocrspace` stub).
+  - Extracts vendor, date, line items, tax/GST, and totals via **Google Gemini API** (`gemini-3.5-flash-lite`), with **automatic local Tesseract.js fallback** if Gemini is unavailable (plus `mock` and `ocrspace` stub in `lib/ocr/`).
   - **Editable Review Screen**: Flags handwritten bills, low-confidence fields, and math/total mismatches; fuzzy-matches items against your local catalog (`billify_catalog`) with one-click **+ Add to my items**.
   - **Scanned Bills View**: Save scans as **Draft** or **Confirmed** bills in `localStorage` (`billify_scanned_bills`), reopen/edit drafts, and print or export CSV.
 - ⚡ **Zero-Drift Monthly Billing**: Step through days of the month with `-`/`+` steppers and live subtotal/revenue updates.
@@ -25,7 +25,7 @@
 
 - **Frontend**: HTML5, Vanilla CSS3, Vanilla JS, [pdf.js](https://mozilla.github.io/pdf.js/) (client-side PDF rendering)
 - **Backend API**: Node.js, Express 5, `multer` (in-memory multipart upload)
-- **OCR**: Google Gemini REST API (`gemini-3.5-flash-lite`, swappable adapter in `lib/ocr/`)
+- **OCR**: Google Gemini REST API (`gemini-3.5-flash-lite`) + automatic `tesseract.js` fallback in `lib/ocr/`
 - **Database**: MongoDB & Mongoose ORM (optional; frontend runs offline-first in `localStorage`)
 - **Testing**: Built-in `node --test` runner
 - **Deployment**: Vercel
@@ -79,13 +79,13 @@ Billify/
    ```bash
    cp .env.example .env
    ```
-   Add your Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey):
+   Add your Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey) (if omitted or unavailable, Billify automatically falls back to local `tesseract.js`):
    ```env
    OCR_PROVIDER=gemini
    GEMINI_API_KEY=your_gemini_api_key_here
    GEMINI_MODEL=gemini-3.5-flash-lite
    ```
-   *(For local development without an API key, set `OCR_PROVIDER=mock`.)*
+   *(You can also set `OCR_PROVIDER=tesseract` for local-only OCR, or `OCR_PROVIDER=mock` for testing.)*
 
 4. **Start the backend server:**
    ```bash

@@ -8,6 +8,7 @@ const {
     normalizeAndValidate
 } = require('../lib/ocr/validate');
 const { getAdapter, extractBill } = require('../lib/ocr/adapter');
+const { parseReceiptText } = require('../lib/ocr/textParser');
 const { extractBill: extractGeminiBill } = require('../lib/ocr/gemini');
 const { OcrError } = require('../lib/ocr/errors');
 const { createOcrRouter } = require('../lib/routes/ocr');
@@ -84,11 +85,41 @@ describe('OCR Validator & Normaliser', () => {
 });
 
 describe('OCR Adapter Selection', () => {
-    it('selects mock provider and returns standard shape', async () => {
+    it('defaults to gemini adapter and selects mock/tesseract/ocrspace/unknown properly', async () => {
+        const prev = process.env.OCR_PROVIDER;
+        delete process.env.OCR_PROVIDER;
+        try {
+            assert.equal(getAdapter().name, 'gemini');
+            assert.equal(getAdapter('tesseract').name, 'tesseract');
+        } finally {
+            if (prev !== undefined) process.env.OCR_PROVIDER = prev;
+        }
+
         const result = await extractBill([{ buffer: VALID_PNG, mimeType: 'image/png' }], { provider: 'mock' });
         assert.equal(result.currency, 'INR');
         assert.ok(result.items.length > 0);
         assert.equal(typeof result.total, 'number');
+    });
+
+    it('falls back to tesseract when gemini fails', async () => {
+        const result = await extractBill([{ buffer: VALID_PNG, mimeType: 'image/png' }], {
+            provider: 'gemini',
+            primaryFn: async () => { throw new OcrError('Scanner is busy', 429, 'RATE_LIMITED'); },
+            fallbackFn: async () => ({
+                vendor: 'Fallback Store',
+                date: '2026-12-07',
+                currency: 'INR',
+                items: [{ name: 'Soap', qty: 2, unitPrice: 30, lineTotal: 60, confidence: 0.7 }],
+                subtotal: 60,
+                tax: 0,
+                total: 60,
+                handwritten: false,
+                confidence: 0.7,
+                warnings: []
+            })
+        });
+        assert.equal(result.vendor, 'Fallback Store');
+        assert.ok(result.warnings.some(w => /tesseract fallback/i.test(w)));
     });
 
     it('throws 501 for ocrspace stub', async () => {
@@ -103,6 +134,52 @@ describe('OCR Adapter Selection', () => {
             () => getAdapter('unknown-engine'),
             (err) => err instanceof OcrError && err.statusCode === 500 && err.code === 'INVALID_PROVIDER'
         );
+    });
+});
+
+describe('Tesseract Receipt Text Parser', () => {
+    it('extracts vendor, date, items, tax, and total from raw OCR text', () => {
+        const sampleText = [
+            'Metro Kirana Store',
+            'Invoice Date: 07/12/2026',
+            'Description Qty Rate Total',
+            'Basmati Rice 2 450.00 900.00',
+            'Toor Dal 3 160.00 480.00',
+            'Subtotal 1380.00',
+            'GST 69.00',
+            'Grand Total 1449.00'
+        ].join('\n');
+
+        const parsed = parseReceiptText(sampleText, 86);
+        assert.equal(parsed.vendor, 'Metro Kirana Store');
+        assert.equal(parsed.date, '2026-12-07');
+        assert.equal(parsed.items.length, 2);
+        assert.equal(parsed.items[0].name, 'Basmati Rice');
+        assert.equal(parsed.items[0].qty, 2);
+        assert.equal(parsed.items[0].unitPrice, 450);
+        assert.equal(parsed.subtotal, 1380);
+        assert.equal(parsed.tax, 69);
+        assert.equal(parsed.total, 1449);
+        assert.equal(parsed.confidence, 0.86);
+    });
+
+    it('parses named-month dates and single-price item lines', () => {
+        const sampleText = [
+            'Summit Builders Inc.',
+            'Invoice Date: April 6, 2024',
+            'Framing Labor 1 $3500.00 $3500.00',
+            'Concrete Delivery Rs. 1,200.00',
+            'Subtotal 4700.00'
+        ].join('\n');
+
+        const parsed = parseReceiptText(sampleText, 62);
+        assert.equal(parsed.vendor, 'Summit Builders Inc.');
+        assert.equal(parsed.date, '2024-04-06');
+        assert.equal(parsed.items.length, 2);
+        assert.equal(parsed.items[0].lineTotal, 3500);
+        assert.equal(parsed.items[1].lineTotal, 1200);
+        assert.equal(parsed.total, 4700);
+        assert.ok(parsed.warnings.some(w => /moderate\/low/i.test(w)));
     });
 });
 

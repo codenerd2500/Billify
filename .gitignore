@@ -6,3 +6,4 @@ billify-local-data*.json
 .env
 .env.*
 !.env.example
+*.traineddata
