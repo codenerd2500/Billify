@@ -1,5 +1,7 @@
 const { createApp } = require('./lib/app');
 const { connectDB } = require('./lib/db');
+const express = require('express');
+const path = require('path');
 
 // Load local .env if present (Node 20.12+ built-in; no extra dependency needed)
 if (typeof process.loadEnvFile === 'function') {
@@ -11,7 +13,10 @@ if (typeof process.loadEnvFile === 'function') {
 }
 
 const PORT = process.env.PORT || 3000;
-const app = createApp({ requireMongoUri: false, mountLegacyRootRoutes: true });
+const app = createApp({ requireMongoUri: false, mountLegacyRootRoutes: false });
+app.use(express.static(path.join(__dirname), {
+    extensions: ['html']
+}));
 
 connectDB({ requireUri: false })
     .then(() => {

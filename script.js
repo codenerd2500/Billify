@@ -1,10 +1,10 @@
 const API_URL = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
-    ? 'http://localhost:3000'
+    ? 'http://localhost:3000/api'
     : '/api';
 const OCR_SCAN_URL = (window.location.protocol === 'file:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
     ? 'http://localhost:3000/api/ocr/scan'
     : '/api/ocr/scan';
-const MAX_SCAN_FILE_BYTES = 10 * 1024 * 1024; // 10 MB user-facing limit
+const MAX_SCAN_FILE_BYTES = 4 * 1024 * 1024; // Match the server hard limit
 const PDFJS_CDN_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 
@@ -1338,7 +1338,7 @@ async function handleSelectedFiles(fileList, inputEl) {
 
     for (const file of files) {
         if (file.size > MAX_SCAN_FILE_BYTES) {
-            setScanBanner('scan-error-banner', `"${file.name}" exceeds the 10 MB maximum file size.`);
+            setScanBanner('scan-error-banner', `"${file.name}" exceeds the 4 MB maximum file size.`);
             return;
         }
     }

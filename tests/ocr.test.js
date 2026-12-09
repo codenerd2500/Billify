@@ -5,7 +5,8 @@ const express = require('express');
 const {
     parseNumber,
     normalizeDate,
-    normalizeAndValidate
+    normalizeAndValidate,
+    hasCompleteImageStructure
 } = require('../lib/ocr/validate');
 const { getAdapter, extractBill } = require('../lib/ocr/adapter');
 const { parseReceiptText } = require('../lib/ocr/textParser');
@@ -18,10 +19,21 @@ const handwrittenFixture = require('./fixtures/handwritten-bill.json');
 const mismatchedFixture = require('./fixtures/mismatched-totals.json');
 
 // Minimal valid image headers for magic-byte checks
-const VALID_PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
-const VALID_JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+const VALID_PNG = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64'
+);
+const VALID_JPEG = Buffer.from([
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46,
+    0x49, 0x46, 0x00, 0x01, 0xff, 0xd9
+]);
 
 describe('OCR Validator & Normaliser', () => {
+    it('rejects structurally truncated PNG uploads', () => {
+        const truncatedPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+        assert.equal(hasCompleteImageStructure(truncatedPng, 'image/png'), false);
+    });
+
     it('parses Indian currency formats and plain numbers', () => {
         assert.equal(parseNumber(50), 50);
         assert.equal(parseNumber('Rs. 50'), 50);
