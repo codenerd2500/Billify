@@ -1655,3 +1655,35 @@ td.daily-cell {
         flex: 1;
     }
 }
+
+@media (max-width: 480px) {
+    html,
+    body {
+        overflow-x: hidden;
+    }
+    .modal-content,
+    .scan-modal-content {
+        width: calc(100vw - 1rem);
+        max-width: calc(100vw - 1rem);
+        max-height: 92vh;
+        overflow-y: auto;
+        padding: 1rem;
+        margin: 0.5rem;
+    }
+    .modal-footer,
+    .scan-modal-footer {
+        flex-direction: column-reverse;
+        gap: 0.5rem;
+    }
+    .modal-footer .btn,
+    .scan-modal-footer .btn {
+        width: 100%;
+        min-height: 44px;
+        justify-content: center;
+    }
+    .table-container,
+    .table-wrapper {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+}
