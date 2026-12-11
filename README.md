@@ -11,7 +11,7 @@
 - 🎨 **Clean Dark Ledger UI**: Built with `Plus Jakarta Sans`, `JetBrains Mono` (`tabular-nums`), crisp hairline borders, and a live Dashboard showing confirmed scanned totals, saved templates, catalog count, and recent activity.
 - 📷 **OCR Bill Scanning (Printed, Handwritten & PDF)**:
   - Take a photo (mobile camera or desktop webcam) or upload images/PDFs up to **4 MB total** (automatically compressed/rendered in the browser before upload).
-  - Extracts vendor, date, line items, tax/GST, and totals via **Google Gemini API** (`gemini-2.5-flash-lite`), with **automatic local Tesseract.js fallback** if Gemini is unavailable (plus `mock` and `ocrspace` stub in `lib/ocr/`).
+  - Extracts vendor, date, line items, tax/GST, and totals via **Google Gemini API** (`gemini-3.5-flash-lite`), with **automatic local Tesseract.js fallback** if Gemini is unavailable (plus `mock` and `ocrspace` stub in `lib/ocr/`).
   - **Unified Daily & Multi-Month Review Editor**: Works just like Manual Templates—supports multi-month/daily entry navigation, flags handwritten bills and math mismatches, and fuzzy-matches items against `billify_catalog` with one-click **+ Save to catalog**.
   - **Scanned Bills View**: Save scans as **Draft** or **Confirmed** bills in `localStorage` (`billify_scanned_bills`), reopen/edit drafts, and print or export CSV.
 - ⚡ **Zero-Drift Monthly Billing**: Step through days of the month with `-`/`+` steppers and live subtotal/revenue updates.
@@ -25,7 +25,7 @@
 
 - **Frontend**: HTML5, Vanilla CSS3, Vanilla JS, [pdf.js](https://mozilla.github.io/pdf.js/) (client-side PDF rendering)
 - **Backend API**: Node.js, Express 5, `multer` (in-memory multipart upload)
-- **OCR**: Google Gemini REST API (`gemini-2.5-flash-lite`) + automatic `tesseract.js` fallback in `lib/ocr/`
+- **OCR**: Google Gemini REST API (`gemini-3.5-flash-lite`) + automatic `tesseract.js` fallback in `lib/ocr/`
 - **Database**: MongoDB & Mongoose ORM (optional; frontend runs offline-first in `localStorage`)
 - **Testing**: Built-in `node --test` runner
 - **Deployment**: Vercel
@@ -83,7 +83,7 @@ Billify/
    ```env
    OCR_PROVIDER=gemini
    GEMINI_API_KEY=your_gemini_api_key_here
-   GEMINI_MODEL=gemini-2.5-flash-lite
+   GEMINI_MODEL=gemini-3.5-flash-lite
    ```
    *(You can also set `OCR_PROVIDER=tesseract` for local-only OCR, or `OCR_PROVIDER=mock` for testing.)*
 
@@ -104,7 +104,7 @@ Billify/
 2. In your Vercel project, go to **Project Settings → Environment Variables** and add:
    - `OCR_PROVIDER` = `gemini`
    - `GEMINI_API_KEY` = your Gemini API key
-   - `GEMINI_MODEL` = `gemini-2.5-flash-lite` *(optional)*
+   - `GEMINI_MODEL` = `gemini-3.5-flash-lite` *(optional)*
    - `MONGODB_URI` = your MongoDB Atlas URI *(if using MongoDB)*
 3. **Redeploy** the project.
 
